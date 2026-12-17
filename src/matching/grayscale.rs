@@ -19,7 +19,7 @@ pub fn rgb_to_gray(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, CoreE
         });
     }
     let mut gray = Vec::with_capacity(expected_bytes / 3);
-    for pixel in rgb.chunks_exact(3) {
+    for pixel in rgb.as_chunks::<3>().0 {
         gray.push(rgb_pixel_to_gray(pixel[0], pixel[1], pixel[2]));
     }
     Ok(gray)
@@ -55,7 +55,7 @@ pub fn bgra_to_gray(
     }
     let pixel_count = expected_bytes / 4;
     gray.resize(pixel_count, 0);
-    for (pixel, output) in bgra.chunks_exact(4).zip(gray) {
+    for (pixel, output) in bgra.as_chunks::<4>().0.iter().zip(gray) {
         *output = rgb_pixel_to_gray(pixel[2], pixel[1], pixel[0]);
     }
     Ok(())

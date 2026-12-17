@@ -88,7 +88,12 @@ impl GdiCapture {
                 ));
             }
             let previous_bitmap = SelectObject(memory_dc, HGDIOBJ(bitmap.0));
-            println!("[GDI DEBUG] bitmap={:?}, type={}, prev={:?}", bitmap, windows::Win32::Graphics::Gdi::GetObjectType(HGDIOBJ(bitmap.0)), previous_bitmap);
+            println!(
+                "[GDI DEBUG] bitmap={:?}, type={}, prev={:?}",
+                bitmap,
+                windows::Win32::Graphics::Gdi::GetObjectType(HGDIOBJ(bitmap.0)),
+                previous_bitmap
+            );
             ReleaseDC(None, screen_dc);
             if previous_bitmap.0.is_null() || previous_bitmap.0 as isize == -1 {
                 let _ = DeleteObject(HGDIOBJ(bitmap.0));
@@ -274,11 +279,11 @@ pub fn capture_screen(
             Ok(res) => Ok(res),
             Err(_) => {
                 // If DXGI fails (e.g. resolution change or UAC prompt), try re-creating DXGI once
-                if let Ok(mut new_dxgi) = DxgiCapture::new() {
-                    if let Ok(res) = new_dxgi.capture(gray) {
-                        *dxgi = new_dxgi;
-                        return Ok(res);
-                    }
+                if let Ok(mut new_dxgi) = DxgiCapture::new()
+                    && let Ok(res) = new_dxgi.capture(gray)
+                {
+                    *dxgi = new_dxgi;
+                    return Ok(res);
                 }
                 // Fall back seamlessly to GDI
                 let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
@@ -337,11 +342,11 @@ pub fn capture_screen_bgra(
         Some(ScreenCapture::Dxgi(dxgi)) => match dxgi.capture_bgra(bgra) {
             Ok(res) => Ok(res),
             Err(_) => {
-                if let Ok(mut new_dxgi) = DxgiCapture::new() {
-                    if let Ok(res) = new_dxgi.capture_bgra(bgra) {
-                        *dxgi = new_dxgi;
-                        return Ok(res);
-                    }
+                if let Ok(mut new_dxgi) = DxgiCapture::new()
+                    && let Ok(res) = new_dxgi.capture_bgra(bgra)
+                {
+                    *dxgi = new_dxgi;
+                    return Ok(res);
                 }
                 let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
                 let origin_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };

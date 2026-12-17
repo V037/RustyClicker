@@ -29,21 +29,29 @@ pub struct FastOcr {
 
 impl FastOcr {
     pub fn new() -> Result<Self, CoreError> {
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-            .map_err(|e| CoreError::MatcherExecution(format!("Failed to create Windows OCR engine: {}", e)))?;
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|e| {
+            CoreError::MatcherExecution(format!("Failed to create Windows OCR engine: {}", e))
+        })?;
         Ok(Self { engine })
     }
 
-    pub fn recognize_bgra(&self, bgra: &[u8], width: u32, height: u32) -> Result<(String, Vec<OcrWord>), CoreError> {
+    pub fn recognize_bgra(
+        &self,
+        bgra: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<(String, Vec<OcrWord>), CoreError> {
         if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
             return Err(CoreError::InvalidImageDimensions);
         }
 
         let writer = DataWriter::new()
             .map_err(|e| CoreError::MatcherExecution(format!("DataWriter error: {}", e)))?;
-        writer.WriteBytes(bgra)
+        writer
+            .WriteBytes(bgra)
             .map_err(|e| CoreError::MatcherExecution(format!("DataWriter write error: {}", e)))?;
-        let buffer = writer.DetachBuffer()
+        let buffer = writer
+            .DetachBuffer()
             .map_err(|e| CoreError::MatcherExecution(format!("DetachBuffer error: {}", e)))?;
 
         let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
@@ -51,19 +59,29 @@ impl FastOcr {
             BitmapPixelFormat::Bgra8,
             width as i32,
             height as i32,
-        ).map_err(|e| CoreError::MatcherExecution(format!("SoftwareBitmap error: {}", e)))?;
+        )
+        .map_err(|e| CoreError::MatcherExecution(format!("SoftwareBitmap error: {}", e)))?;
 
-        let op = self.engine.RecognizeAsync(&bitmap)
+        let op = self
+            .engine
+            .RecognizeAsync(&bitmap)
             .map_err(|e| CoreError::MatcherExecution(format!("RecognizeAsync error: {}", e)))?;
 
-        while op.Status().map_err(|e| CoreError::MatcherExecution(e.to_string()))?.0 == 0 {
+        while op
+            .Status()
+            .map_err(|e| CoreError::MatcherExecution(e.to_string()))?
+            .0
+            == 0
+        {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
 
-        let result = op.GetResults()
+        let result = op
+            .GetResults()
             .map_err(|e| CoreError::MatcherExecution(format!("GetResults error: {}", e)))?;
 
-        let full_text = result.Text()
+        let full_text = result
+            .Text()
             .map_err(|e| CoreError::MatcherExecution(e.to_string()))?
             .to_string();
 
@@ -95,15 +113,18 @@ impl FastOcr {
         bgra_buffer: &mut Vec<u8>,
         region: Option<(u32, u32, u32, u32)>,
     ) -> Result<(String, Vec<OcrWord>), CoreError> {
-        let (screen_w, screen_h, orig_x, orig_y) = crate::capture::capture_screen_bgra(capture, bgra_buffer)?;
+        let (screen_w, screen_h, orig_x, orig_y) =
+            crate::capture::capture_screen_bgra(capture, bgra_buffer)?;
 
-        let (pixels_to_ocr, ocr_w, ocr_h, offset_x, offset_y) = if let Some((rx, ry, rw, rh)) = region {
-            let cropped = crate::capture::crop_bgra(bgra_buffer, screen_w, screen_h, rx, ry, rw, rh)
-                .ok_or(CoreError::InvalidImageDimensions)?;
-            (cropped, rw, rh, rx as i32 + orig_x, ry as i32 + orig_y)
-        } else {
-            (bgra_buffer.clone(), screen_w, screen_h, orig_x, orig_y)
-        };
+        let (pixels_to_ocr, ocr_w, ocr_h, offset_x, offset_y) =
+            if let Some((rx, ry, rw, rh)) = region {
+                let cropped =
+                    crate::capture::crop_bgra(bgra_buffer, screen_w, screen_h, rx, ry, rw, rh)
+                        .ok_or(CoreError::InvalidImageDimensions)?;
+                (cropped, rw, rh, rx as i32 + orig_x, ry as i32 + orig_y)
+            } else {
+                (bgra_buffer.clone(), screen_w, screen_h, orig_x, orig_y)
+            };
 
         let (text, mut words) = self.recognize_bgra(&pixels_to_ocr, ocr_w, ocr_h)?;
         for word in &mut words {
@@ -143,7 +164,10 @@ pub fn text_contains_phrase(text: &str, phrase: &str) -> bool {
     comp_text.contains(&comp_phrase)
 }
 
-pub fn find_phrase_box(words: &[OcrWord], target_phrase: &str) -> Option<(i32, i32, i32, i32, i32, i32)> {
+pub fn find_phrase_box(
+    words: &[OcrWord],
+    target_phrase: &str,
+) -> Option<(i32, i32, i32, i32, i32, i32)> {
     let target_words: Vec<String> = normalize_text(target_phrase)
         .split_whitespace()
         .map(|s| s.to_string())
@@ -175,7 +199,13 @@ pub fn find_phrase_box(words: &[OcrWord], target_phrase: &str) -> Option<(i32, i
 pub fn extract_coords_from_text(text: &str) -> Option<(f64, f64, f64)> {
     let cleaned: String = text
         .chars()
-        .map(|c| if c.is_ascii_digit() || c == '.' || c == '-' { c } else { ' ' })
+        .map(|c| {
+            if c.is_ascii_digit() || c == '.' || c == '-' {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
     let mut nums = Vec::new();
     for token in cleaned.split_whitespace() {

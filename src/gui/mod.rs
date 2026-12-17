@@ -136,7 +136,10 @@ pub fn run() {
             }
         };
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        let icon = match LoadIconW(Some(instance), PCWSTR(1usize as *const u16)) {
+        // MAKEINTRESOURCEW(1): resource id 1, not a real pointer.
+        #[allow(clippy::manual_dangling_ptr)]
+        let icon_id = PCWSTR(1usize as *const u16);
+        let icon = match LoadIconW(Some(instance), icon_id) {
             Ok(icon) => icon,
             Err(error) => {
                 let text: Vec<u16> = error.to_string().encode_utf16().chain(Some(0)).collect();

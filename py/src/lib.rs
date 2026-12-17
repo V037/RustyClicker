@@ -130,7 +130,9 @@ impl PreparedTemplate {
     #[pyo3(signature = (source))]
     fn new(source: &str) -> PyResult<Self> {
         let img = image::open(source)
-            .map_err(|e| PyValueError::new_err(format!("Failed to open image '{}': {}", source, e)))?
+            .map_err(|e| {
+                PyValueError::new_err(format!("Failed to open image '{}': {}", source, e))
+            })?
             .to_rgba8();
         let template = rusty_clicker_core::matching::PreparedTemplate::new(img)
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to prepare template: {}", e)))?;
@@ -141,7 +143,9 @@ impl PreparedTemplate {
     #[pyo3(signature = (data))]
     fn from_bytes(data: &[u8]) -> PyResult<Self> {
         let img = image::load_from_memory(data)
-            .map_err(|e| PyValueError::new_err(format!("Failed to decode image from bytes: {}", e)))?
+            .map_err(|e| {
+                PyValueError::new_err(format!("Failed to decode image from bytes: {}", e))
+            })?
             .to_rgba8();
         let template = rusty_clicker_core::matching::PreparedTemplate::new(img)
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to prepare template: {}", e)))?;
@@ -264,9 +268,11 @@ impl ScreenCapture {
     fn capture_gray<'py>(&mut self, py: Python<'py>) -> PyResult<(u32, u32, Bound<'py, PyBytes>)> {
         let (w, h) = py
             .detach(|| {
-                let (w, h, _, _) =
-                    rusty_clicker_core::capture::capture_screen(&mut self.cap, &mut self.gray_buffer)
-                        .map_err(|e| format!("Screen capture failed: {}", e))?;
+                let (w, h, _, _) = rusty_clicker_core::capture::capture_screen(
+                    &mut self.cap,
+                    &mut self.gray_buffer,
+                )
+                .map_err(|e| format!("Screen capture failed: {}", e))?;
                 Ok::<_, String>((w, h))
             })
             .map_err(PyRuntimeError::new_err)?;
@@ -280,9 +286,11 @@ impl ScreenCapture {
     fn capture_bgra<'py>(&mut self, py: Python<'py>) -> PyResult<(u32, u32, Bound<'py, PyBytes>)> {
         let (w, h) = py
             .detach(|| {
-                let (w, h, _, _) =
-                    rusty_clicker_core::capture::capture_screen_bgra(&mut self.cap, &mut self.bgra_buffer)
-                        .map_err(|e| format!("Screen capture failed: {}", e))?;
+                let (w, h, _, _) = rusty_clicker_core::capture::capture_screen_bgra(
+                    &mut self.cap,
+                    &mut self.bgra_buffer,
+                )
+                .map_err(|e| format!("Screen capture failed: {}", e))?;
                 Ok::<_, String>((w, h))
             })
             .map_err(PyRuntimeError::new_err)?;
@@ -302,9 +310,11 @@ impl ScreenCapture {
     ) -> PyResult<Option<Match>> {
         let res = py
             .detach(|| {
-                let (w, h, orig_x, orig_y) =
-                    rusty_clicker_core::capture::capture_screen(&mut self.cap, &mut self.gray_buffer)
-                        .map_err(|e| format!("Screen capture failed: {}", e))?;
+                let (w, h, orig_x, orig_y) = rusty_clicker_core::capture::capture_screen(
+                    &mut self.cap,
+                    &mut self.gray_buffer,
+                )
+                .map_err(|e| format!("Screen capture failed: {}", e))?;
                 let m = template
                     .inner
                     .find_match_detailed(&self.gray_buffer, w, h, confidence, None, threads)
@@ -403,8 +413,7 @@ impl ScreenCapture {
             })
             .map_err(PyRuntimeError::new_err)?;
 
-        if let Some((cx, cy, x, y, w, h)) =
-            rusty_clicker_core::ocr::find_phrase_box(&words, phrase)
+        if let Some((cx, cy, x, y, w, h)) = rusty_clicker_core::ocr::find_phrase_box(&words, phrase)
         {
             Ok(Some(TextBox {
                 phrase: phrase.to_string(),
@@ -440,16 +449,19 @@ impl ScreenCapture {
         region: Option<(u32, u32, u32, u32)>,
     ) -> PyResult<bool> {
         let text = self.read_text(py, region)?;
-        Ok(rusty_clicker_core::ocr::text_contains_phrase(&text, "knock")
-            || rusty_clicker_core::ocr::text_contains_phrase(&text, "knok"))
+        Ok(
+            rusty_clicker_core::ocr::text_contains_phrase(&text, "knock")
+                || rusty_clicker_core::ocr::text_contains_phrase(&text, "knok"),
+        )
     }
 }
 
 impl ScreenCapture {
     fn ensure_ocr(&mut self) -> PyResult<rusty_clicker_core::ocr::FastOcr> {
         if self.ocr.is_none() {
-            let ocr = rusty_clicker_core::ocr::FastOcr::new()
-                .map_err(|e| PyRuntimeError::new_err(format!("Failed to initialize Windows OCR: {}", e)))?;
+            let ocr = rusty_clicker_core::ocr::FastOcr::new().map_err(|e| {
+                PyRuntimeError::new_err(format!("Failed to initialize Windows OCR: {}", e))
+            })?;
             self.ocr = Some(ocr);
         }
         Ok(self.ocr.as_ref().unwrap().clone())
@@ -530,22 +542,28 @@ fn is_knock_visible(py: Python<'_>, region: Option<(u32, u32, u32, u32)>) -> PyR
 /// Hardware mouse click injection via Win32 SendInput.
 #[pyfunction]
 #[pyo3(signature = (button="left", click_type="single", pos=None))]
-fn click(
-    button: &str,
-    click_type: &str,
-    pos: Option<(i32, i32)>,
-) -> PyResult<()> {
+fn click(button: &str, click_type: &str, pos: Option<(i32, i32)>) -> PyResult<()> {
     let btn = match button.to_lowercase().as_str() {
         "left" => rusty_clicker_core::input::ClickButton::Left,
         "right" => rusty_clicker_core::input::ClickButton::Right,
         "middle" => rusty_clicker_core::input::ClickButton::Middle,
-        other => return Err(PyValueError::new_err(format!("Unknown button: '{}'. Use 'left', 'right', or 'middle'", other))),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "Unknown button: '{}'. Use 'left', 'right', or 'middle'",
+                other
+            )));
+        }
     };
 
     let ct = match click_type.to_lowercase().as_str() {
         "single" => rusty_clicker_core::input::ClickType::Single,
         "double" => rusty_clicker_core::input::ClickType::Double,
-        other => return Err(PyValueError::new_err(format!("Unknown click_type: '{}'. Use 'single' or 'double'", other))),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "Unknown click_type: '{}'. Use 'single' or 'double'",
+                other
+            )));
+        }
     };
 
     rusty_clicker_core::input::send_mouse_click_type(btn, ct, pos)

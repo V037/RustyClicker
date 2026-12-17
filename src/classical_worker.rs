@@ -134,7 +134,7 @@ pub(crate) fn run_classical_clicker(worker: Arc<ClassicalWorkerState>) {
 
         if delay == 0 {
             // Uncapped maximum speed: yield occasionally to avoid starving thread scheduler
-            if total_clicks % 32 == 0 {
+            if total_clicks.is_multiple_of(32) {
                 thread::yield_now();
             }
         } else {

@@ -529,7 +529,8 @@ fn test_windows_ocr_engine_available() {
         windows::Graphics::Imaging::BitmapPixelFormat::Bgra8,
         width,
         height,
-    ).unwrap();
+    )
+    .unwrap();
     let op = engine.RecognizeAsync(&bitmap).unwrap();
     while op.Status().unwrap().0 == 0 {
         std::thread::sleep(std::time::Duration::from_millis(1));

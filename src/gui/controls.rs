@@ -49,6 +49,7 @@ use windows::{
     core::{PCWSTR, w},
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn create_control(
     parent: HWND,
     class: PCWSTR,

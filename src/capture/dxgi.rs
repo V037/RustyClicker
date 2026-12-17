@@ -64,16 +64,16 @@ impl DxgiCapture {
             let mut selected_output = None;
             let mut i = 0;
             while let Ok(output) = adapter.EnumOutputs(i) {
-                if let Ok(desc) = output.GetDesc() {
-                    if desc.AttachedToDesktop.as_bool() {
-                        let is_primary =
-                            desc.DesktopCoordinates.left == 0 && desc.DesktopCoordinates.top == 0;
-                        if is_primary {
-                            selected_output = Some((output, desc));
-                            break;
-                        } else if selected_output.is_none() {
-                            selected_output = Some((output, desc));
-                        }
+                if let Ok(desc) = output.GetDesc()
+                    && desc.AttachedToDesktop.as_bool()
+                {
+                    let is_primary =
+                        desc.DesktopCoordinates.left == 0 && desc.DesktopCoordinates.top == 0;
+                    if is_primary {
+                        selected_output = Some((output, desc));
+                        break;
+                    } else if selected_output.is_none() {
+                        selected_output = Some((output, desc));
                     }
                 }
                 i += 1;
@@ -203,7 +203,9 @@ impl DxgiCapture {
                         let row_src =
                             std::slice::from_raw_parts(src_ptr.add(y * row_pitch), width * 4);
                         let row_dst = &mut gray[y * width..(y + 1) * width];
-                        for (pixel, out) in row_src.chunks_exact(4).zip(row_dst.iter_mut()) {
+                        for (pixel, out) in
+                            row_src.as_chunks::<4>().0.iter().zip(row_dst.iter_mut())
+                        {
                             *out = rgb_pixel_to_gray(pixel[2], pixel[1], pixel[0]);
                         }
                     }
@@ -230,10 +232,7 @@ impl DxgiCapture {
         }
     }
 
-    pub fn capture_bgra(
-        &mut self,
-        bgra: &mut Vec<u8>,
-    ) -> Result<(u32, u32, i32, i32), CoreError> {
+    pub fn capture_bgra(&mut self, bgra: &mut Vec<u8>) -> Result<(u32, u32, i32, i32), CoreError> {
         let staging_texture = self.ensure_staging_texture()?.clone();
 
         unsafe {
