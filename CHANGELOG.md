@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Python Extension (`rusty_clicker`)**: Native PyO3 module exposing template matching, DXGI/GDI screen capture, Windows OCR and mouse clicks to Python (see `PYTHON_API.md`, build with `build_python.ps1`).
+
+### Fixed
+
+- **Black Screen Captures**: DXGI capture could return all-black frames when the first duplicated frame only carried a mouse-pointer update, or when the process was not DPI aware on a scaled display (the staging texture was sized from the scaled monitor rectangle). Frames are now sized from the real desktop texture, pointer-only frames are skipped, and capture makes the process per-monitor DPI aware.
+- **Stale Buffers When Mixing Capture Formats**: A BGRA capture after a grayscale one (or vice versa) on an unchanged screen could return an empty or outdated buffer. Captures now always re-read the last real frame.
+- **Missed Image Targets**: Image matching always used a 4-level pyramid, shrinking small templates to a few pixels, and targets at odd pixel positions could be lost in the coarse pass. Pyramid depth now follows template size, and when there is no near-perfect hit the search retries with one-pixel-shifted templates (93–98 % of exact screen crops found in testing, previously 65–96 %).
+- **Desktop Handle Leak**: Every capture opened a new input-desktop handle that could not be closed; the thread is now attached once.
+- **OCR Busy-Wait**: OCR blocked on the async result instead of polling every millisecond.
+- **Debug Output**: Removed a leftover `[GDI DEBUG]` console print from GDI capture.
+
 ## [1.3.2] - 2026-10-18 (Stable)
 
 ### Changed

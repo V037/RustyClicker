@@ -62,23 +62,13 @@ impl FastOcr {
         )
         .map_err(|e| CoreError::MatcherExecution(format!("SoftwareBitmap error: {}", e)))?;
 
-        let op = self
+        // Blocks until recognition finishes (previously a 1 ms sleep-poll loop).
+        let result = self
             .engine
             .RecognizeAsync(&bitmap)
-            .map_err(|e| CoreError::MatcherExecution(format!("RecognizeAsync error: {}", e)))?;
-
-        while op
-            .Status()
-            .map_err(|e| CoreError::MatcherExecution(e.to_string()))?
-            .0
-            == 0
-        {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-
-        let result = op
-            .GetResults()
-            .map_err(|e| CoreError::MatcherExecution(format!("GetResults error: {}", e)))?;
+            .map_err(|e| CoreError::MatcherExecution(format!("RecognizeAsync error: {}", e)))?
+            .join()
+            .map_err(|e| CoreError::MatcherExecution(format!("OCR recognition error: {}", e)))?;
 
         let full_text = result
             .Text()

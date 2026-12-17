@@ -114,194 +114,158 @@ impl DxgiCapture {
         }
     }
 
-    fn ensure_staging_texture(&mut self) -> Result<&ID3D11Texture2D, CoreError> {
-        if self.staging_texture.is_none() {
-            let staging_desc = D3D11_TEXTURE2D_DESC {
-                Width: self.width,
-                Height: self.height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_STAGING,
-                BindFlags: 0,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                MiscFlags: 0,
-            };
-            let mut staging = None;
-            unsafe {
-                self.device
-                    .CreateTexture2D(&staging_desc, None, Some(&mut staging))
-                    .map_err(|e| {
-                        CoreError::ScreenCapture(Box::new(CoreError::CaptureBitmap(e.to_string())))
-                    })?;
-            }
-            self.staging_texture = staging;
+    fn ensure_staging_texture(&mut self) -> Result<ID3D11Texture2D, CoreError> {
+        if let Some(texture) = &self.staging_texture {
+            return Ok(texture.clone());
         }
-        self.staging_texture.as_ref().ok_or_else(|| {
-            CoreError::ScreenCapture(Box::new(CoreError::CaptureBitmap(
-                "Staging texture is missing".to_owned(),
-            )))
-        })
+        let staging_desc = D3D11_TEXTURE2D_DESC {
+            Width: self.width,
+            Height: self.height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        let mut staging = None;
+        unsafe {
+            self.device
+                .CreateTexture2D(&staging_desc, None, Some(&mut staging))
+                .map_err(capture_error)?;
+        }
+        let staging = staging.ok_or_else(|| capture_error("Staging texture is missing"))?;
+        self.staging_texture = Some(staging.clone());
+        Ok(staging)
     }
 
+    /// Captures the primary monitor as 8-bit grayscale.
     pub(crate) fn capture(
         &mut self,
         gray: &mut Vec<u8>,
     ) -> Result<(u32, u32, i32, i32), CoreError> {
-        let staging_texture = self.ensure_staging_texture()?.clone();
+        self.capture_into(gray, PixelFormat::Gray)
+    }
 
+    /// Captures the primary monitor as 32-bit BGRA.
+    pub fn capture_bgra(&mut self, bgra: &mut Vec<u8>) -> Result<(u32, u32, i32, i32), CoreError> {
+        self.capture_into(bgra, PixelFormat::Bgra)
+    }
+
+    /// Pulls the newest desktop frame into the staging texture (if there is one) and
+    /// always converts the staging texture into `out`.
+    ///
+    /// The staging texture keeps the last real frame between calls. Reading it again on
+    /// "nothing changed" (timeout) means gray and BGRA captures can be mixed freely: the
+    /// caller's buffer is never left empty or stale.
+    fn capture_into(
+        &mut self,
+        out: &mut Vec<u8>,
+        format: PixelFormat,
+    ) -> Result<(u32, u32, i32, i32), CoreError> {
+        let mut staging = self.ensure_staging_texture()?;
         unsafe {
-            let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
-            let mut resource = None;
-
-            // Wait up to 10ms for a new frame (or 50ms on first frame)
-            let timeout = if self.has_valid_frame { 10 } else { 50 };
-            let acquire_result =
-                self.duplication
-                    .AcquireNextFrame(timeout, &mut frame_info, &mut resource);
-
-            match acquire_result {
-                Ok(()) => {
-                    let Some(desktop_resource) = resource else {
+            // A frame with LastPresentTime == 0 only carries a mouse-pointer update; its
+            // texture holds no desktop image (it reads as black) and must not be copied.
+            // Before the first real frame, keep waiting up to a deadline.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            loop {
+                let timeout = if self.has_valid_frame { 0 } else { 50 };
+                let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
+                let mut resource = None;
+                match self
+                    .duplication
+                    .AcquireNextFrame(timeout, &mut frame_info, &mut resource)
+                {
+                    Ok(()) => {
+                        let copied = if frame_info.LastPresentTime == 0 {
+                            Ok(false)
+                        } else {
+                            resource
+                                .ok_or_else(|| capture_error("empty desktop frame"))
+                                .and_then(|r| r.cast::<ID3D11Texture2D>().map_err(capture_error))
+                                .and_then(|texture| {
+                                    // Size the copy from the real texture: without DPI
+                                    // awareness Windows reports a scaled-down monitor
+                                    // rectangle, and a mismatched CopyResource silently
+                                    // leaves the staging texture black.
+                                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                                    texture.GetDesc(&mut desc);
+                                    if (desc.Width, desc.Height) != (self.width, self.height) {
+                                        self.width = desc.Width;
+                                        self.height = desc.Height;
+                                        self.staging_texture = None;
+                                        staging = self.ensure_staging_texture()?;
+                                    }
+                                    self.context.CopyResource(&staging, &texture);
+                                    Ok(true)
+                                })
+                        };
                         let _ = self.duplication.ReleaseFrame();
-                        return Ok((self.width, self.height, self.origin_x, self.origin_y));
-                    };
-                    let desktop_texture: ID3D11Texture2D =
-                        desktop_resource.cast().map_err(|e| {
-                            let _ = self.duplication.ReleaseFrame();
-                            CoreError::ScreenCapture(Box::new(CoreError::CaptureBitmap(
-                                e.to_string(),
-                            )))
-                        })?;
-
-                    // Fast GPU-to-GPU copy to staging texture
-                    self.context
-                        .CopyResource(&staging_texture, &desktop_texture);
-                    let _ = self.duplication.ReleaseFrame();
-
-                    // Map staging texture to CPU memory
-                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                    self.context
-                        .Map(&staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                        .map_err(|e| {
-                            CoreError::ScreenCapture(Box::new(CoreError::CaptureBitmap(
-                                e.to_string(),
-                            )))
-                        })?;
-
-                    let row_pitch = mapped.RowPitch as usize;
-                    let width = self.width as usize;
-                    let height = self.height as usize;
-                    gray.resize(width * height, 0);
-
-                    let src_ptr = mapped.pData as *const u8;
-                    for y in 0..height {
-                        let row_src =
-                            std::slice::from_raw_parts(src_ptr.add(y * row_pitch), width * 4);
-                        let row_dst = &mut gray[y * width..(y + 1) * width];
-                        for (pixel, out) in
-                            row_src.as_chunks::<4>().0.iter().zip(row_dst.iter_mut())
-                        {
-                            *out = rgb_pixel_to_gray(pixel[2], pixel[1], pixel[0]);
+                        if copied? {
+                            self.has_valid_frame = true;
+                            break;
                         }
                     }
-
-                    self.context.Unmap(&staging_texture, 0);
-                    self.has_valid_frame = true;
-                }
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                    if !self.has_valid_frame {
-                        return Err(CoreError::ScreenCapture(Box::new(
-                            CoreError::CaptureBitmap("DXGI initial frame timeout".to_owned()),
-                        )));
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                        if self.has_valid_frame {
+                            break;
+                        }
                     }
-                    // Frame hasn't changed; existing grayscale buffer is valid
+                    Err(e) => return Err(capture_error(e)),
                 }
-                Err(e) => {
-                    return Err(CoreError::ScreenCapture(Box::new(
-                        CoreError::CaptureBitmap(e.to_string()),
-                    )));
+                if !self.has_valid_frame && std::time::Instant::now() >= deadline {
+                    // Nothing drawn since duplication started: let the caller use GDI.
+                    return Err(capture_error("DXGI initial frame timeout"));
                 }
             }
 
-            Ok((self.width, self.height, self.origin_x, self.origin_y))
-        }
-    }
-
-    pub fn capture_bgra(&mut self, bgra: &mut Vec<u8>) -> Result<(u32, u32, i32, i32), CoreError> {
-        let staging_texture = self.ensure_staging_texture()?.clone();
-
-        unsafe {
-            let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
-            let mut resource = None;
-
-            let timeout = if self.has_valid_frame { 10 } else { 50 };
-            let acquire_result =
-                self.duplication
-                    .AcquireNextFrame(timeout, &mut frame_info, &mut resource);
-
-            match acquire_result {
-                Ok(()) => {
-                    let Some(desktop_resource) = resource else {
-                        let _ = self.duplication.ReleaseFrame();
-                        return Ok((self.width, self.height, self.origin_x, self.origin_y));
-                    };
-                    let desktop_texture: ID3D11Texture2D =
-                        desktop_resource.cast().map_err(|e| {
-                            let _ = self.duplication.ReleaseFrame();
-                            CoreError::ScreenCapture(Box::new(CoreError::CaptureBitmap(
-                                e.to_string(),
-                            )))
-                        })?;
-
-                    self.context
-                        .CopyResource(&staging_texture, &desktop_texture);
-                    let _ = self.duplication.ReleaseFrame();
-
-                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                    self.context
-                        .Map(&staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                        .map_err(|e| {
-                            CoreError::ScreenCapture(Box::new(CoreError::CaptureBitmap(
-                                e.to_string(),
-                            )))
-                        })?;
-
-                    let row_pitch = mapped.RowPitch as usize;
-                    let width = self.width as usize;
-                    let height = self.height as usize;
-                    bgra.resize(width * height * 4, 0);
-
-                    let src_ptr = mapped.pData as *const u8;
-                    for y in 0..height {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(capture_error)?;
+            let row_pitch = mapped.RowPitch as usize;
+            let width = self.width as usize;
+            let height = self.height as usize;
+            let src_ptr = mapped.pData as *const u8;
+            match format {
+                PixelFormat::Bgra => {
+                    out.resize(width * height * 4, 0);
+                    for (y, row_dst) in out.chunks_exact_mut(width * 4).enumerate() {
+                        row_dst.copy_from_slice(std::slice::from_raw_parts(
+                            src_ptr.add(y * row_pitch),
+                            width * 4,
+                        ));
+                    }
+                }
+                PixelFormat::Gray => {
+                    out.resize(width * height, 0);
+                    for (y, row_dst) in out.chunks_exact_mut(width).enumerate() {
                         let row_src =
                             std::slice::from_raw_parts(src_ptr.add(y * row_pitch), width * 4);
-                        let row_dst = &mut bgra[y * width * 4..(y + 1) * width * 4];
-                        row_dst.copy_from_slice(row_src);
+                        for (pixel, gray) in row_src.as_chunks::<4>().0.iter().zip(row_dst) {
+                            *gray = rgb_pixel_to_gray(pixel[2], pixel[1], pixel[0]);
+                        }
                     }
-
-                    self.context.Unmap(&staging_texture, 0);
-                    self.has_valid_frame = true;
-                }
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                    if !self.has_valid_frame {
-                        return Err(CoreError::ScreenCapture(Box::new(
-                            CoreError::CaptureBitmap("DXGI initial frame timeout".to_owned()),
-                        )));
-                    }
-                }
-                Err(e) => {
-                    return Err(CoreError::ScreenCapture(Box::new(
-                        CoreError::CaptureBitmap(e.to_string()),
-                    )));
                 }
             }
-
-            Ok((self.width, self.height, self.origin_x, self.origin_y))
+            self.context.Unmap(&staging, 0);
         }
+        Ok((self.width, self.height, self.origin_x, self.origin_y))
     }
+}
+
+#[derive(Clone, Copy)]
+enum PixelFormat {
+    Gray,
+    Bgra,
+}
+
+fn capture_error(error: impl std::fmt::Display) -> CoreError {
+    CoreError::ScreenCapture(Box::new(CoreError::CaptureBitmap(error.to_string())))
 }

@@ -511,34 +511,87 @@ fn test_live_screen_capture() {
     let mut gray = Vec::new();
     let res = crate::capture::capture_screen(&mut cap, &mut gray);
     println!("capture_screen result: {:?}", res);
-    assert!(res.is_ok());
+    let (width, height, _, _) = res.expect("screen capture works");
+    assert_eq!(gray.len(), (width * height) as usize);
+    // Regression: DXGI used to hand back an all-black frame (pointer-only first frame,
+    // or a staging texture sized from a DPI-scaled monitor rectangle).
+    let (min, max) = gray
+        .iter()
+        .fold((u8::MAX, u8::MIN), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    assert!(
+        max > min,
+        "captured frame is a single flat color ({min}); likely black"
+    );
+
+    // Regression: a BGRA capture right after a gray one on an unchanged screen must
+    // still produce a full frame, not an empty or stale buffer.
+    let mut bgra = Vec::new();
+    let (bw, bh, _, _) = crate::capture::capture_screen_bgra(&mut cap, &mut bgra).unwrap();
+    assert_eq!((bw, bh), (width, height));
+    assert_eq!(bgra.len(), (width * height * 4) as usize);
+    assert!(
+        bgra.as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] != 0 || p[1] != 0 || p[2] != 0)
+    );
 }
 
 #[test]
 fn test_windows_ocr_engine_available() {
-    let engine = windows::Media::Ocr::OcrEngine::TryCreateFromUserProfileLanguages().unwrap();
-    let width = 200i32;
-    let height = 50i32;
-    // 200x50 BGRA image
-    let pixel_bytes = vec![255u8; (width * height * 4) as usize];
-    let writer = windows::Storage::Streams::DataWriter::new().unwrap();
-    writer.WriteBytes(&pixel_bytes).unwrap();
-    let buffer = writer.DetachBuffer().unwrap();
-    let bitmap = windows::Graphics::Imaging::SoftwareBitmap::CreateCopyFromBuffer(
-        &buffer,
-        windows::Graphics::Imaging::BitmapPixelFormat::Bgra8,
-        width,
-        height,
-    )
-    .unwrap();
-    let op = engine.RecognizeAsync(&bitmap).unwrap();
-    while op.Status().unwrap().0 == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    let ocr_res = op.GetResults().unwrap();
-    let text = ocr_res.Text().unwrap().to_string();
+    let ocr = crate::ocr::FastOcr::new().expect("an OCR language pack is installed");
+    // 200x50 white BGRA image: recognition must complete and find no text.
+    let pixel_bytes = vec![255u8; 200 * 50 * 4];
+    let (text, words) = ocr.recognize_bgra(&pixel_bytes, 200, 50).unwrap();
     println!("OCR Result on blank: '{}'", text);
     assert_eq!(text, "");
+    assert!(words.is_empty());
+}
+
+#[test]
+fn pyramid_depth_follows_template_size() {
+    use crate::matching::template::pyramid_levels;
+    assert_eq!(pyramid_levels(4, 4), 1);
+    assert_eq!(pyramid_levels(16, 16), 2);
+    assert_eq!(pyramid_levels(32, 32), 3);
+    assert_eq!(pyramid_levels(64, 48), 3);
+    assert_eq!(pyramid_levels(64, 64), 4);
+    assert_eq!(pyramid_levels(500, 500), 4);
+}
+
+#[test]
+fn finds_targets_at_odd_pixel_positions() {
+    // Regression: with a fixed 4-level pyramid, targets whose position is not aligned to
+    // the pyramid grid were often missed on detailed (high-frequency) content.
+    let (w, h) = (300u32, 200u32);
+    let mut state = 1u64;
+    let screen: Vec<u8> = (0..w * h)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 56) as u8
+        })
+        .collect();
+    for (x, y, size) in [
+        (70u32, 50u32, 32u32),
+        (71, 51, 32),
+        (10, 10, 32),
+        (133, 77, 40),
+        (201, 99, 64),
+    ] {
+        let template = RgbaImage::from_fn(size, size, |tx, ty| {
+            let g = screen[((y + ty) * w + x + tx) as usize];
+            Rgba([g, g, g, 255])
+        });
+        let template = PreparedTemplate::new(template).unwrap();
+        let hit = template
+            .find_match_detailed(&screen, w, h, 0.90, None, 2)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{size}px template at ({x}, {y}) not found"));
+        assert_eq!((hit.x, hit.y), (x, y));
+        assert!(hit.score > 0.99, "score {}", hit.score);
+    }
 }
 
 #[test]

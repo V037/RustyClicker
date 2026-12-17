@@ -228,6 +228,12 @@ unsafe impl Sync for GdiCapture {}
 
 /// Ensures the calling thread is attached to the active input desktop.
 /// Crucial for background threads, Python scripts, and non-window processes on Windows.
+///
+/// Runs once per thread: the desktop handle stays assigned to the thread afterwards
+/// (closing it would fail while in use, so opening one per capture leaked a handle).
+/// Also makes the process per-monitor DPI aware once, if nothing chose a DPI mode yet
+/// (the GUI does this at startup; the Python extension relies on this call), so that
+/// captured pixels and match coordinates are physical screen pixels.
 pub fn attach_input_desktop() {
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -235,10 +241,22 @@ pub fn attach_input_desktop() {
         fn SetThreadDesktop(desktop: *mut std::ffi::c_void) -> i32;
         fn CloseDesktop(desktop: *mut std::ffi::c_void) -> i32;
     }
+    static DPI_ONCE: std::sync::Once = std::sync::Once::new();
+    DPI_ONCE.call_once(|| unsafe {
+        use windows::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        };
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    });
+    thread_local!(static ATTACHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if ATTACHED.get() {
+        return;
+    }
+    ATTACHED.set(true);
     unsafe {
         let desk = OpenInputDesktop(0, 0, 0x0100);
-        if !desk.is_null() {
-            let _ = SetThreadDesktop(desk);
+        // Fails harmlessly if the thread already owns windows; it then keeps its desktop.
+        if !desk.is_null() && SetThreadDesktop(desk) == 0 {
             let _ = CloseDesktop(desk);
         }
     }

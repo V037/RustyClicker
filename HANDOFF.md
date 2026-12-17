@@ -47,8 +47,9 @@ RustyClicker is a lightweight Windows desktop autoclicker suite written in Rust.
 - `src/tests/`:
   - `algorithms_tests.rs`: matching, grayscale conversion, DPI scaling, hotkey formatting, preferences round-tripping, and scan benchmarks.
   - `logic_tests.rs`: behavior tree JSON serialization, hierarchy integrity, and node CRUD operations.
-- Total 26 automated tests pass in release mode.
+- Total 33 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
 - Matching uses `corrmatch` 0.2.5 with `rayon` and `simd` features (ZNCC coarse-to-fine).
+- Pyramid depth follows template size (`pyramid_levels`), and when the first pass has no hit scoring >= 0.99, `find_match_detailed` retries with one-pixel-shifted template variants to recover targets misaligned with the pyramid grid. The same engine is published standalone as FerrisEye (<https://github.com/V037/FerrisEye>).
 - Matching thread choices are **1, 2, 4, and 8**, with **2** as the default.
 - Click interval accepts integer values from **1 to 10,000 ms**, default **100 ms**.
 - Classical clicker interval accepts integers from **0 to 10,000 ms** (0 = uncapped), default **50 ms**, button choice Left/Right/Middle.
