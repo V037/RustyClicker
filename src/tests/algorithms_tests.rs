@@ -480,7 +480,7 @@ fn classical_click_type_names() {
 
 #[test]
 fn classical_fast_rng_generates_within_bounds() {
-    let mut rng = crate::classical_worker::FastRng::new();
+    let mut rng = crate::engine::FastRng::new();
     for _ in 0..100 {
         let val = rng.gen_range(-40, 40);
         assert!((-40..=40).contains(&val));
@@ -490,19 +490,13 @@ fn classical_fast_rng_generates_within_bounds() {
 }
 
 #[test]
-fn classical_worker_config_initialization() {
-    let config = crate::classical_worker::ClassicalWorkerConfig {
-        delay_ms: 100,
-        random_offset_ms: 20,
-        button: ClickButton::Left,
-        click_type: crate::input::ClickType::Single,
-        repeat_limit: 5,
-        target_pos: Some((150, 250)),
-    };
-    let state = crate::classical_worker::ClassicalWorkerState::new(config);
-    assert!(state.is_running());
-    assert_eq!(state.clicks(), 0);
-    assert_eq!(state.cps(), 0);
+fn new_run_handle_starts_running_and_empty() {
+    let handle = crate::engine::RunHandle::new(crate::engine::JobKind::Classic);
+    assert!(handle.is_running());
+    assert!(!handle.stop_requested());
+    assert_eq!(handle.clicks(), 0);
+    assert_eq!(handle.cps(), 0);
+    assert_eq!(handle.outcome(), None);
 }
 
 #[test]

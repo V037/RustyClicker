@@ -2,7 +2,6 @@ use super::{
     gdi::OwnedGdiObject,
     state::{ActivePanel, AppState},
 };
-use std::sync::atomic::Ordering;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT, WPARAM},
@@ -585,10 +584,7 @@ fn layout_clicker_controls(
     s: f32,
     state: &AppState,
 ) {
-    let running = state
-        .worker
-        .as_ref()
-        .is_some_and(|worker| worker.running.load(Ordering::Acquire));
+    let running = state.image_running();
 
     // Bottom action controls:
     let status_h = scale(20, s);

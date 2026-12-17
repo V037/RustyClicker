@@ -104,6 +104,8 @@ pub(crate) const ID_CLASSICAL_PICK_BUTTON: usize = 336;
 pub(crate) const ID_CLASSICAL_PICK_X_INPUT: usize = 337;
 pub(crate) const ID_CLASSICAL_PICK_Y_INPUT: usize = 338;
 pub(crate) const PICK_LOCATION_TIMER_ID: usize = 2;
+/// Posted by a run's thread when its job ends (see `engine::spawn`).
+pub(crate) const WM_RUN_FINISHED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 pub(crate) const BUTTON_STYLE: u32 = windows::Win32::UI::WindowsAndMessaging::BS_OWNERDRAW as u32;
 pub(crate) const IMAGE_BITMAP: usize = 0;
 

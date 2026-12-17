@@ -27,7 +27,6 @@ use super::{
     state::{ActivePanel, AppState, set_text},
 };
 use crate::input::{ClickButton, ClickType};
-use std::sync::atomic::Ordering;
 use windows::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{FillRect, HDC, ScreenToClient, SetBkColor, SetTextColor},
@@ -683,64 +682,14 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_ID => {
-                if let Some(ref worker) = state.classical_worker {
-                    let clicks = worker.clicks();
-                    let cps = worker.cps();
-                    if !worker.is_running() {
-                        state.restore_window(window);
-                        set_text(
-                            state.classical_stats_label,
-                            &format!("Stopped | Clicks: {clicks} | Speed: {cps} CPS"),
-                        );
-                        let start_str = vk_to_string(state.start_hotkey);
-                        set_text(
-                            state.classical_status_label,
-                            &format!("Stopped. Press {start_str} to start."),
-                        );
-                        state.classical_worker = None;
-                    } else {
-                        set_text(
-                            state.classical_stats_label,
-                            &format!("Clicks: {clicks} | Speed: {cps} CPS"),
-                        );
-                    }
-                }
-                let worker_finished = state
-                    .worker
-                    .as_ref()
-                    .is_some_and(|worker| !worker.running.load(Ordering::Acquire));
-                if worker_finished {
-                    state.restore_window(window);
-                    if let Some(worker) = state.worker.take() {
-                        let clicks = worker.clicks.load(Ordering::Relaxed);
-                        let scan_ms =
-                            worker.scan_duration_us.load(Ordering::Relaxed) as f64 / 1_000.0;
-                        let error = worker
-                            .error
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .as_ref()
-                            .map(ToString::to_string);
-                        let start_str = vk_to_string(state.start_hotkey);
-                        let status = if let Some(message) = error {
-                            message
-                        } else {
-                            format!(
-                                "Stopped | {clicks} clicks | Scan: {scan_ms:.2} ms | Press {start_str} to start"
-                            )
-                        };
-                        state.set_running_ui(window, false);
-                        set_text(state.status_label, &status);
-                    }
-                } else if let Some(worker) = &state.worker {
-                    let clicks = worker.clicks.load(Ordering::Relaxed);
-                    let scan_ms = worker.scan_duration_us.load(Ordering::Relaxed) as f64 / 1_000.0;
-                    set_text(
-                        state.status_label,
-                        &format!("Clicks: {clicks} | Scan: {scan_ms:.2} ms"),
-                    );
-                    state.update_menu_summary();
-                }
+                // Live statistics only; the end of a run arrives as WM_RUN_FINISHED.
+                // `finish_run` here is a fallback in case that message was lost.
+                state.finish_run(window);
+                state.refresh_run_stats();
+                LRESULT(0)
+            }
+            super::WM_RUN_FINISHED => {
+                state.finish_run(window);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == PICK_LOCATION_TIMER_ID => {
@@ -797,8 +746,8 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                 state.restore_window(window);
                 state.save_preferences();
                 state.stop_classical(window);
-                if let Some(worker) = &state.worker {
-                    worker.stop.store(true, Ordering::Release);
+                if let Some(run) = &state.run {
+                    run.handle.request_stop();
                 }
                 for id in 1..=3 {
                     let _ = UnregisterHotKey(Some(window), id);

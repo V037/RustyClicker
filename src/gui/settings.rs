@@ -164,8 +164,8 @@ impl AppState {
             return;
         }
         self.click_delay_ms = delay;
-        if let Some(worker) = &self.worker {
-            worker.click_delay_ms.store(delay, Ordering::Release);
+        if let Some(live) = self.run.as_ref().and_then(|run| run.image_live.as_ref()) {
+            live.click_delay_ms.store(delay, Ordering::Release);
         }
         set_text(self.click_delay_input, &delay.to_string());
         self.update_menu_summary();
@@ -178,8 +178,8 @@ impl AppState {
             return;
         };
         self.match_threads = threads;
-        if let Some(worker) = &self.worker {
-            worker.match_threads.store(threads, Ordering::Release);
+        if let Some(live) = self.run.as_ref().and_then(|run| run.image_live.as_ref()) {
+            live.match_threads.store(threads, Ordering::Release);
         }
         self.update_menu_summary();
         self.save_preferences();
