@@ -105,9 +105,9 @@ pub(crate) unsafe extern "system" fn hotkey_input_proc(
                     let ctrl_id = usize::try_from(GetDlgCtrlID(control)).unwrap_or_default();
                     if vk == 0x1B {
                         let cur_vk = match ctrl_id {
-                            ID_HOTKEY_START_INPUT => (*state_ptr).start_hotkey,
-                            ID_HOTKEY_STOP_INPUT => (*state_ptr).stop_hotkey,
-                            ID_HOTKEY_CLOSE_INPUT => (*state_ptr).close_hotkey,
+                            ID_HOTKEY_START_INPUT => (*state_ptr).config.general.start_hotkey,
+                            ID_HOTKEY_STOP_INPUT => (*state_ptr).config.general.stop_hotkey,
+                            ID_HOTKEY_CLOSE_INPUT => (*state_ptr).config.general.close_hotkey,
                             _ => 0,
                         };
                         set_text(control, &vk_to_string(cur_vk));
@@ -449,7 +449,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.slot_count_input = create_control(
             window,
             w!("EDIT"),
-            &state.image_count.to_string(),
+            &state.config.image.slot_count.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             18,
             98,
@@ -471,7 +471,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.click_delay_input = create_control(
             window,
             w!("EDIT"),
-            &state.click_delay_ms.to_string(),
+            &state.config.image.click_delay_ms.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             18,
             150,
@@ -558,7 +558,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_hours_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_hours.to_string(),
+            &state.config.classic.hours.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             18,
             80,
@@ -580,7 +580,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_mins_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_mins.to_string(),
+            &state.config.classic.mins.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             100,
             80,
@@ -602,7 +602,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_secs_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_secs.to_string(),
+            &state.config.classic.secs.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             176,
             80,
@@ -624,7 +624,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_millis_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_millis.to_string(),
+            &state.config.classic.millis.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             252,
             80,
@@ -659,7 +659,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_random_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_random_offset_ms.to_string(),
+            &state.config.classic.random_offset_ms.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             134,
             106,
@@ -762,7 +762,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_repeat_count_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_repeat_count.to_string(),
+            &state.config.classic.repeat_count.to_string(),
             WINDOW_STYLE(ES_NUMBER as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             240,
             150,
@@ -852,7 +852,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_pick_x_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_pick_x.to_string(),
+            &state.config.classic.pick_x.to_string(),
             WINDOW_STYLE(ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             254,
             220,
@@ -874,7 +874,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.classical_pick_y_input = create_control(
             window,
             w!("EDIT"),
-            &state.classical_pick_y.to_string(),
+            &state.config.classic.pick_y.to_string(),
             WINDOW_STYLE(ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             308,
             220,
@@ -992,7 +992,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         SendMessageW(
             state.classical_always_on_top_checkbox,
             BM_SETCHECK,
-            Some(WPARAM(if state.always_on_top {
+            Some(WPARAM(if state.config.general.always_on_top {
                 BST_CHECKED.0 as usize
             } else {
                 0
@@ -1048,7 +1048,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.start_hotkey_input = create_control(
             window,
             w!("EDIT"),
-            &vk_to_string(state.start_hotkey),
+            &vk_to_string(state.config.general.start_hotkey),
             WINDOW_STYLE(ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             24,
             162,
@@ -1072,7 +1072,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.stop_hotkey_input = create_control(
             window,
             w!("EDIT"),
-            &vk_to_string(state.stop_hotkey),
+            &vk_to_string(state.config.general.stop_hotkey),
             WINDOW_STYLE(ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             114,
             162,
@@ -1096,7 +1096,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         state.close_hotkey_input = create_control(
             window,
             w!("EDIT"),
-            &vk_to_string(state.close_hotkey),
+            &vk_to_string(state.config.general.close_hotkey),
             WINDOW_STYLE(ES_AUTOHSCROLL as u32 | WS_BORDER.0),
             204,
             162,
@@ -1132,7 +1132,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         SendMessageW(
             state.always_on_top_checkbox,
             BM_SETCHECK,
-            Some(WPARAM(if state.always_on_top {
+            Some(WPARAM(if state.config.general.always_on_top {
                 BST_CHECKED.0 as usize
             } else {
                 0
@@ -1154,7 +1154,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         SendMessageW(
             state.hide_when_active_checkbox,
             BM_SETCHECK,
-            Some(WPARAM(if state.hide_when_active {
+            Some(WPARAM(if state.config.general.hide_when_active {
                 BST_CHECKED.0 as usize
             } else {
                 0
@@ -1240,7 +1240,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
                 Some(WPARAM(0)),
                 Some(LPARAM(wide.as_ptr() as isize)),
             );
-            if *threads == state.match_threads {
+            if *threads == state.config.image.match_threads {
                 SendMessageW(
                     state.thread_count_combo,
                     CB_SETCURSEL,
@@ -1257,7 +1257,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
                 Some(WPARAM(0)),
                 Some(LPARAM(wide.as_ptr() as isize)),
             );
-            if *theme == state.theme {
+            if *theme == state.config.general.theme {
                 SendMessageW(
                     state.theme_combo,
                     CB_SETCURSEL,
@@ -1276,7 +1276,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
                 Some(LPARAM(wide.as_ptr() as isize)),
             );
         }
-        let cur_sel = match state.classical_button {
+        let cur_sel = match state.config.classic.button {
             ClickButton::Left => 0,
             ClickButton::Right => 1,
             ClickButton::Middle => 2,
@@ -1298,7 +1298,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
                 Some(LPARAM(wide.as_ptr() as isize)),
             );
         }
-        let type_sel = match state.classical_click_type {
+        let type_sel = match state.config.classic.click_type {
             ClickType::Single => 0,
             ClickType::Double => 1,
         };
@@ -1312,7 +1312,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
         SendMessageW(
             state.classical_random_checkbox,
             BM_SETCHECK,
-            Some(WPARAM(if state.classical_random_offset_enabled {
+            Some(WPARAM(if state.config.classic.random_offset_enabled {
                 BST_CHECKED.0 as usize
             } else {
                 0
@@ -1323,7 +1323,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
             state.classical_repeat_stopped_radio,
             BM_SETCHECK,
             Some(WPARAM(
-                if state.classical_repeat_mode == ClassicalRepeatMode::UntilStopped {
+                if state.config.classic.repeat_mode == ClassicalRepeatMode::UntilStopped {
                     BST_CHECKED.0 as usize
                 } else {
                     0
@@ -1335,7 +1335,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
             state.classical_repeat_count_radio,
             BM_SETCHECK,
             Some(WPARAM(
-                if state.classical_repeat_mode == ClassicalRepeatMode::Count {
+                if state.config.classic.repeat_mode == ClassicalRepeatMode::Count {
                     BST_CHECKED.0 as usize
                 } else {
                     0
@@ -1347,7 +1347,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
             state.classical_location_current_radio,
             BM_SETCHECK,
             Some(WPARAM(
-                if state.classical_location_mode == ClassicalLocationMode::Current {
+                if state.config.classic.location_mode == ClassicalLocationMode::Current {
                     BST_CHECKED.0 as usize
                 } else {
                     0
@@ -1359,7 +1359,7 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
             state.classical_location_pick_radio,
             BM_SETCHECK,
             Some(WPARAM(
-                if state.classical_location_mode == ClassicalLocationMode::Pick {
+                if state.config.classic.location_mode == ClassicalLocationMode::Pick {
                     BST_CHECKED.0 as usize
                 } else {
                     0
@@ -1368,8 +1368,8 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
             Some(LPARAM(0)),
         );
 
-        state.background_brush = state.theme.brush();
-        state.surface_brush = state.theme.surface_brush();
+        state.background_brush = state.config.general.theme.brush();
+        state.surface_brush = state.config.general.theme.surface_brush();
         if state.background_brush.is_null() || state.surface_brush.is_null() {
             state.show_message("Could not create the window background.", MB_ICONERROR);
         }
@@ -1389,14 +1389,14 @@ pub(crate) unsafe fn create_controls(window: HWND, state: &mut AppState) {
             let _ = ShowWindow(*control, SW_SHOW);
         }
         state.update_menu_summary();
-        let dark_titlebar = i32::from(state.theme != Theme::Light);
+        let dark_titlebar = i32::from(state.config.general.theme != Theme::Light);
         let _ = DwmSetWindowAttribute(
             window,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             &dark_titlebar as *const i32 as *const _,
             std::mem::size_of_val(&dark_titlebar) as u32,
         );
-        if state.always_on_top {
+        if state.config.general.always_on_top {
             let _ = SetWindowPos(
                 window,
                 Some(HWND_TOPMOST),

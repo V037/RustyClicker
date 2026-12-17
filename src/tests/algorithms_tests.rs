@@ -1,7 +1,7 @@
+use crate::config::{ClassicalLocationMode, ClassicalRepeatMode, Config, Theme};
 use crate::core::CoreError;
 use crate::gui::{
-    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Preferences,
-    Theme, scale,
+    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, scale,
 };
 use crate::input::ClickButton;
 use crate::matching::{
@@ -298,92 +298,79 @@ fn rejects_zero_sized_templates_without_dividing_by_zero() {
 
 #[test]
 fn old_preferences_use_default_click_delay_and_theme() {
-    let preferences: Preferences =
-        serde_json::from_str(r#"{"image_paths":[],"always_on_top":true}"#)
-            .expect("existing preferences remain readable");
-    assert_eq!(preferences.click_delay_ms, default_click_delay_ms());
-    assert_eq!(preferences.match_threads, DEFAULT_MATCH_THREADS);
-    assert_eq!(preferences.theme, Theme::Dark);
-    assert_eq!(preferences.image_count, 3);
-    assert!(preferences.always_on_top);
-    assert_eq!(preferences.start_hotkey, 0x70);
-    assert_eq!(preferences.stop_hotkey, 0x71);
-    assert_eq!(preferences.close_hotkey, 0x72);
-    assert!(!preferences.hide_when_active);
-    let defaults = Preferences::default();
-    assert_eq!(defaults.click_delay_ms, DEFAULT_CLICK_DELAY_MS);
-    assert_eq!(defaults.match_threads, DEFAULT_MATCH_THREADS);
-    assert_eq!(defaults.image_count, 3);
-    assert_eq!(defaults.classical_delay_ms, 100);
-    assert_eq!(defaults.classical_button, ClickButton::Left);
-    assert_eq!(defaults.start_hotkey, 0x70);
-    assert_eq!(defaults.stop_hotkey, 0x71);
-    assert_eq!(defaults.close_hotkey, 0x72);
-    assert!(!defaults.hide_when_active);
+    let (config, migrated) = Config::from_json(br#"{"image_paths":[],"always_on_top":true}"#)
+        .expect("existing preferences remain readable");
+    assert!(migrated);
+    assert_eq!(config.image.click_delay_ms, default_click_delay_ms());
+    assert_eq!(config.image.match_threads, DEFAULT_MATCH_THREADS);
+    assert_eq!(config.general.theme, Theme::Dark);
+    assert_eq!(config.image.slot_count, 3);
+    assert!(config.general.always_on_top);
+    assert_eq!(config.general.start_hotkey, 0x70);
+    assert_eq!(config.general.stop_hotkey, 0x71);
+    assert_eq!(config.general.close_hotkey, 0x72);
+    assert!(!config.general.hide_when_active);
+    let defaults = Config::default();
+    assert_eq!(defaults.image.click_delay_ms, DEFAULT_CLICK_DELAY_MS);
+    assert_eq!(defaults.image.match_threads, DEFAULT_MATCH_THREADS);
+    assert_eq!(defaults.image.slot_count, 3);
+    assert_eq!(defaults.classic.interval_ms(), 100);
+    assert_eq!(defaults.classic.button, ClickButton::Left);
+    assert!(!defaults.general.hide_when_active);
 }
 
 #[test]
-fn selected_settings_round_trip_through_preferences() {
-    let preferences = Preferences {
-        image_paths: vec![Some("target.png".to_owned())],
-        always_on_top: true,
-        click_delay_ms: 500,
-        match_threads: 8,
-        theme: Theme::Purple,
-        image_count: 37,
-        classical_delay_ms: 25,
-        classical_button: ClickButton::Right,
-        classical_hours: 1,
-        classical_mins: 2,
-        classical_secs: 3,
-        classical_millis: 456,
-        classical_random_offset_enabled: true,
-        classical_random_offset_ms: 25,
-        classical_click_type: crate::input::ClickType::Double,
-        classical_repeat_mode: crate::gui::preferences::ClassicalRepeatMode::Count,
-        classical_repeat_count: 42,
-        classical_location_mode: crate::gui::preferences::ClassicalLocationMode::Pick,
-        classical_pick_x: 100,
-        classical_pick_y: 200,
-        start_hotkey: 0x73,
-        stop_hotkey: 0x74,
-        close_hotkey: 0x75,
-        hide_when_active: true,
-    };
-    let encoded = serde_json::to_string(&preferences).expect("preferences serialize");
-    let decoded: Preferences = serde_json::from_str(&encoded).expect("preferences deserialize");
-    assert_eq!(decoded.click_delay_ms, 500);
-    assert_eq!(decoded.match_threads, 8);
-    assert_eq!(decoded.theme, Theme::Purple);
-    assert_eq!(decoded.image_count, 37);
-    assert_eq!(decoded.classical_delay_ms, 25);
-    assert_eq!(decoded.classical_button, ClickButton::Right);
-    assert_eq!(decoded.classical_hours, 1);
-    assert_eq!(decoded.classical_mins, 2);
-    assert_eq!(decoded.classical_secs, 3);
-    assert_eq!(decoded.classical_millis, 456);
-    assert!(decoded.classical_random_offset_enabled);
-    assert_eq!(decoded.classical_random_offset_ms, 25);
+fn every_legacy_setting_survives_migration() {
+    let legacy = br#"{
+        "image_paths": ["target.png"],
+        "always_on_top": true, "click_delay_ms": 500, "match_threads": 8,
+        "theme": "purple", "image_count": 37, "classical_delay_ms": 25,
+        "classical_button": "right", "classical_hours": 1, "classical_mins": 2,
+        "classical_secs": 3, "classical_millis": 456,
+        "classical_random_offset_enabled": true, "classical_random_offset_ms": 25,
+        "classical_click_type": "double", "classical_repeat_mode": "count",
+        "classical_repeat_count": 42, "classical_location_mode": "pick",
+        "classical_pick_x": 100, "classical_pick_y": 200,
+        "start_hotkey": 115, "stop_hotkey": 116, "close_hotkey": 117,
+        "hide_when_active": true
+    }"#;
+    let (config, migrated) = Config::from_json(legacy).expect("legacy file migrates");
+    assert!(migrated);
+    let (general, classic, image) = (&config.general, &config.classic, &config.image);
+    assert!(general.always_on_top && general.hide_when_active);
+    assert_eq!(general.theme, Theme::Purple);
     assert_eq!(
-        decoded.classical_click_type,
-        crate::input::ClickType::Double
+        (
+            general.start_hotkey,
+            general.stop_hotkey,
+            general.close_hotkey
+        ),
+        (0x73, 0x74, 0x75)
     );
     assert_eq!(
-        decoded.classical_repeat_mode,
-        crate::gui::preferences::ClassicalRepeatMode::Count
+        (image.click_delay_ms, image.match_threads, image.slot_count),
+        (500, 8, 37)
     );
-    assert_eq!(decoded.classical_repeat_count, 42);
     assert_eq!(
-        decoded.classical_location_mode,
-        crate::gui::preferences::ClassicalLocationMode::Pick
+        image.image_paths[0],
+        Some(std::path::PathBuf::from("target.png"))
     );
-    assert_eq!(decoded.classical_pick_x, 100);
-    assert_eq!(decoded.classical_pick_y, 200);
-    assert_eq!(decoded.start_hotkey, 0x73);
-    assert_eq!(decoded.stop_hotkey, 0x74);
-    assert_eq!(decoded.close_hotkey, 0x75);
-    assert!(decoded.hide_when_active);
-    assert_eq!(decoded.image_paths, preferences.image_paths);
+    assert_eq!(classic.button, ClickButton::Right);
+    assert_eq!(
+        (classic.hours, classic.mins, classic.secs, classic.millis),
+        (1, 2, 3, 456)
+    );
+    assert!(classic.random_offset_enabled);
+    assert_eq!(classic.random_offset_ms, 25);
+    assert_eq!(classic.click_type, crate::input::ClickType::Double);
+    assert_eq!(classic.repeat_mode, ClassicalRepeatMode::Count);
+    assert_eq!(classic.repeat_count, 42);
+    assert_eq!(classic.location_mode, ClassicalLocationMode::Pick);
+    assert_eq!((classic.pick_x, classic.pick_y), (100, 200));
+    // Re-saved in the new format, it reads back identically.
+    let (again, migrated_again) = Config::from_json(&config.to_json()).unwrap();
+    assert!(!migrated_again);
+    assert_eq!(again, config);
 }
 
 #[test]

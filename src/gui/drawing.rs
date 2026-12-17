@@ -21,7 +21,7 @@ use windows::Win32::{
 pub(crate) unsafe fn draw_button(state: &AppState, item: &DRAWITEMSTRUCT) {
     let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
     let ctl_id = usize::try_from(item.CtlID).unwrap_or_default();
-    let (fill, text, border) = state.theme.button_colors(ctl_id, selected);
+    let (fill, text, border) = state.config.general.theme.button_colors(ctl_id, selected);
     let fill_brush = OwnedGdiObject::new(unsafe { CreateSolidBrush(COLORREF(fill)) });
     let border_pen = OwnedGdiObject::new(unsafe {
         CreatePen(PS_SOLID, scale(1, state.dpi_scale), COLORREF(border))
@@ -229,12 +229,12 @@ pub(crate) unsafe fn draw_cursor_icon(state: &AppState, item: &DRAWITEMSTRUCT) {
 }
 
 pub(crate) unsafe fn draw_empty_preview(state: &AppState, item: &DRAWITEMSTRUCT) {
-    let (_, text_color) = state.theme.colors();
+    let (_, text_color) = state.config.general.theme.colors();
     let mut text: Vec<u16> = "No image selected".encode_utf16().collect();
     let mut text_rect = item.rcItem;
     unsafe {
         let _ = FillRect(item.hDC, &item.rcItem, state.background_brush.get());
-        SetBkColor(item.hDC, state.theme.colors().0);
+        SetBkColor(item.hDC, state.config.general.theme.colors().0);
         SetTextColor(item.hDC, text_color);
         DrawTextW(
             item.hDC,

@@ -11,11 +11,8 @@ pub(crate) mod wndproc;
 
 #[cfg(test)]
 pub(crate) use layout::scale;
-#[cfg(test)]
-pub(crate) use preferences::{Preferences, Theme};
 pub(crate) use state::AppState;
 
-use settings::DEFAULT_IMAGE_COUNT;
 use windows::{
     Win32::{
         Foundation::HINSTANCE,
@@ -41,7 +38,7 @@ pub(crate) const DEFAULT_WINDOW_WIDTH: i32 = 360;
 pub(crate) const DEFAULT_WINDOW_HEIGHT: i32 = 440;
 pub(crate) const MIN_WINDOW_WIDTH: i32 = 330;
 pub(crate) const MIN_WINDOW_HEIGHT: i32 = 380;
-pub(crate) const MAX_IMAGE_COUNT: usize = 99;
+pub(crate) use crate::config::MAX_IMAGE_COUNT;
 pub(crate) const TIMER_ID: usize = 1;
 pub(crate) const ID_START: usize = 10;
 pub(crate) const ID_STOP: usize = 11;
@@ -206,9 +203,15 @@ pub fn run() {
         };
         let _ = ShowWindow(window, SW_SHOW);
         let _ = UpdateWindow(window);
+        // Applying HWND_TOPMOST during WM_CREATE (before the window is shown) does not
+        // stick, so the saved "Always on top" was never in effect after launch.
+        state.apply_topmost(window, state.config.general.always_on_top);
         if let Err(error) = state.refresh_preview(window) {
             state.show_message(&error, MB_ICONERROR);
         }
+        // Startup warnings (e.g. from loading preferences) were queued before the window
+        // existed; show them now that it is on screen.
+        wndproc::show_pending_messages(window);
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {

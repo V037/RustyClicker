@@ -151,19 +151,23 @@ unsafe fn handle_dialog_command(
 }
 
 /// Shows message boxes queued by `AppState::show_message`, with no `AppState` borrow alive.
-unsafe fn show_pending_messages(window: HWND) {
+///
+/// Waits until the window is visible: messages queued at startup (e.g. preference
+/// warnings) must not be shown in the middle of window creation, where they are lost.
+/// While the window is hidden during a run, messages wait until it is restored.
+pub(crate) unsafe fn show_pending_messages(window: HWND) {
     unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         let state_ptr = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut AppState;
-        if state_ptr.is_null() {
+        if state_ptr.is_null() || !IsWindowVisible(window).as_bool() {
             return;
         }
         let pending = std::mem::take(&mut *(*state_ptr).pending_messages.borrow_mut());
         for (text, icon) in pending {
             let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-            use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, MB_OK, MessageBoxW};
-            let owner = IsWindowVisible(window).as_bool().then_some(window);
+            use windows::Win32::UI::WindowsAndMessaging::{MB_OK, MessageBoxW};
             MessageBoxW(
-                owner,
+                Some(window),
                 windows::core::PCWSTR(text.as_ptr()),
                 super::WINDOW_TITLE,
                 MB_OK | icon,
@@ -185,9 +189,9 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
             let _ = SetTimer(Some(window), TIMER_ID, 250, None);
             let mut unavailable_hotkeys = Vec::new();
             for (id, key) in [
-                (1, (*state_ptr).start_hotkey),
-                (2, (*state_ptr).stop_hotkey),
-                (3, (*state_ptr).close_hotkey),
+                (1, (*state_ptr).config.general.start_hotkey),
+                (2, (*state_ptr).config.general.stop_hotkey),
+                (3, (*state_ptr).config.general.close_hotkey),
             ] {
                 if RegisterHotKey(Some(window), id, MOD_NOREPEAT, key).is_err() {
                     unavailable_hotkeys.push(vk_to_string(key));
@@ -206,9 +210,9 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     (*state_ptr).status_label,
                     &format!(
                         "Ready. Global [{}], [{}], and [{}] hotkeys are active.",
-                        vk_to_string((*state_ptr).start_hotkey),
-                        vk_to_string((*state_ptr).stop_hotkey),
-                        vk_to_string((*state_ptr).close_hotkey),
+                        vk_to_string((*state_ptr).config.general.start_hotkey),
+                        vk_to_string((*state_ptr).config.general.stop_hotkey),
+                        vk_to_string((*state_ptr).config.general.close_hotkey),
                     ),
                 );
             }
@@ -230,7 +234,7 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
             return LRESULT(1);
         }
         if message == WM_CTLCOLORSTATIC && !state.background_brush.is_null() {
-            let (background, default_text) = state.theme.colors();
+            let (background, default_text) = state.config.general.theme.colors();
             let control_id =
                 usize::try_from(GetDlgCtrlID(HWND(lparam.0 as *mut _))).unwrap_or_default();
             let text = if control_id == ID_CREDIT_LABEL {
@@ -265,7 +269,7 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
             ]
             .contains(&control_id)
             {
-                COLORREF(state.theme.accent())
+                COLORREF(state.config.general.theme.accent())
             } else {
                 default_text
             };
@@ -274,7 +278,7 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
             return LRESULT(state.background_brush.get().0 as isize);
         }
         if message == WM_CTLCOLORBTN && !state.background_brush.is_null() {
-            let (background, text) = state.theme.colors();
+            let (background, text) = state.config.general.theme.colors();
             SetBkColor(HDC(wparam.0 as *mut _), background);
             SetTextColor(HDC(wparam.0 as *mut _), text);
             return LRESULT(state.background_brush.get().0 as isize);
@@ -282,10 +286,10 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
         if (message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX)
             && !state.surface_brush.is_null()
         {
-            let (_, text) = state.theme.colors();
+            let (_, text) = state.config.general.theme.colors();
             SetBkColor(
                 HDC(wparam.0 as *mut _),
-                COLORREF(state.theme.surface_color()),
+                COLORREF(state.config.general.theme.surface_color()),
             );
             SetTextColor(HDC(wparam.0 as *mut _), text);
             return LRESULT(state.surface_brush.get().0 as isize);
@@ -438,27 +442,23 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     .0 == BST_CHECKED.0 as isize;
                     state.set_hide_when_active(checked);
                 } else if id == ID_CLASSICAL_HOURS_INPUT && notification == EN_KILLFOCUS as usize {
-                    state.classical_hours =
-                        read_edit_u32(state.classical_hours_input, state.classical_hours);
-                    state.sync_classical_interval();
+                    state.config.classic.hours =
+                        read_edit_u32(state.classical_hours_input, state.config.classic.hours);
                     state.update_menu_summary();
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_MINS_INPUT && notification == EN_KILLFOCUS as usize {
-                    state.classical_mins =
-                        read_edit_u32(state.classical_mins_input, state.classical_mins);
-                    state.sync_classical_interval();
+                    state.config.classic.mins =
+                        read_edit_u32(state.classical_mins_input, state.config.classic.mins);
                     state.update_menu_summary();
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_SECS_INPUT && notification == EN_KILLFOCUS as usize {
-                    state.classical_secs =
-                        read_edit_u32(state.classical_secs_input, state.classical_secs);
-                    state.sync_classical_interval();
+                    state.config.classic.secs =
+                        read_edit_u32(state.classical_secs_input, state.config.classic.secs);
                     state.update_menu_summary();
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_DELAY_INPUT && notification == EN_KILLFOCUS as usize {
-                    state.classical_millis =
-                        read_edit_u32(state.classical_millis_input, state.classical_millis);
-                    state.sync_classical_interval();
+                    state.config.classic.millis =
+                        read_edit_u32(state.classical_millis_input, state.config.classic.millis);
                     state.update_menu_summary();
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_RANDOM_CHECK {
@@ -469,12 +469,12 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                         Some(LPARAM(0)),
                     )
                     .0 == BST_CHECKED.0 as isize;
-                    state.classical_random_offset_enabled = checked;
+                    state.config.classic.random_offset_enabled = checked;
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_RANDOM_INPUT && notification == EN_KILLFOCUS as usize {
-                    state.classical_random_offset_ms = read_edit_u32(
+                    state.config.classic.random_offset_ms = read_edit_u32(
                         state.classical_random_input,
-                        state.classical_random_offset_ms,
+                        state.config.classic.random_offset_ms,
                     );
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_BUTTON_COMBO && notification == CBN_SELCHANGE as usize
@@ -506,10 +506,10 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                         1 => ClickType::Double,
                         _ => ClickType::Single,
                     };
-                    state.classical_click_type = click_type;
+                    state.config.classic.click_type = click_type;
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_REPEAT_STOP_RADIO {
-                    state.classical_repeat_mode = ClassicalRepeatMode::UntilStopped;
+                    state.config.classic.repeat_mode = ClassicalRepeatMode::UntilStopped;
                     let _ = SendMessageW(
                         state.classical_repeat_stopped_radio,
                         BM_SETCHECK,
@@ -524,7 +524,7 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     );
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_REPEAT_COUNT_RADIO {
-                    state.classical_repeat_mode = ClassicalRepeatMode::Count;
+                    state.config.classic.repeat_mode = ClassicalRepeatMode::Count;
                     let _ = SendMessageW(
                         state.classical_repeat_stopped_radio,
                         BM_SETCHECK,
@@ -543,12 +543,12 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                 {
                     let count = read_edit_u32(
                         state.classical_repeat_count_input,
-                        state.classical_repeat_count as u32,
+                        state.config.classic.repeat_count as u32,
                     );
-                    state.classical_repeat_count = (count as u64).max(1);
+                    state.config.classic.repeat_count = (count as u64).max(1);
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_LOCATION_CURRENT_RADIO {
-                    state.classical_location_mode = ClassicalLocationMode::Current;
+                    state.config.classic.location_mode = ClassicalLocationMode::Current;
                     let _ = SendMessageW(
                         state.classical_location_current_radio,
                         BM_SETCHECK,
@@ -563,7 +563,7 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     );
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_LOCATION_PICK_RADIO {
-                    state.classical_location_mode = ClassicalLocationMode::Pick;
+                    state.config.classic.location_mode = ClassicalLocationMode::Pick;
                     let _ = SendMessageW(
                         state.classical_location_current_radio,
                         BM_SETCHECK,
@@ -578,12 +578,12 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     );
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_PICK_X_INPUT && notification == EN_KILLFOCUS as usize {
-                    state.classical_pick_x =
-                        read_edit_i32(state.classical_pick_x_input, state.classical_pick_x);
+                    state.config.classic.pick_x =
+                        read_edit_i32(state.classical_pick_x_input, state.config.classic.pick_x);
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_PICK_Y_INPUT && notification == EN_KILLFOCUS as usize {
-                    state.classical_pick_y =
-                        read_edit_i32(state.classical_pick_y_input, state.classical_pick_y);
+                    state.config.classic.pick_y =
+                        read_edit_i32(state.classical_pick_y_input, state.config.classic.pick_y);
                     state.save_preferences();
                 } else if id == ID_CLASSICAL_PICK_BUTTON {
                     state.is_picking_location = true;
@@ -666,15 +666,15 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
             }
             WM_KEYDOWN => {
                 let key = wparam.0 as u32;
-                if key == state.start_hotkey {
+                if key == state.config.general.start_hotkey {
                     match state.active_panel {
                         ActivePanel::Clicker => state.start(window),
                         ActivePanel::Classical => state.start_classical(window),
                         ActivePanel::MainMenu | ActivePanel::Logic | ActivePanel::Settings => {}
                     }
-                } else if key == state.stop_hotkey {
+                } else if key == state.config.general.stop_hotkey {
                     state.stop(window);
-                } else if key == state.close_hotkey {
+                } else if key == state.config.general.close_hotkey {
                     let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
                 } else {
                     return DefWindowProcW(window, message, wparam, lparam);
@@ -697,7 +697,7 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     if (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 {
                         state.is_picking_location = false;
                         let _ = KillTimer(Some(window), PICK_LOCATION_TIMER_ID);
-                        let start_str = vk_to_string(state.start_hotkey);
+                        let start_str = vk_to_string(state.config.general.start_hotkey);
                         set_text(
                             state.classical_status_label,
                             &format!("Cancelled. Press {start_str} to start."),
@@ -709,9 +709,9 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     } else if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 {
                         let mut pt = POINT::default();
                         let _ = GetCursorPos(&mut pt);
-                        state.classical_pick_x = pt.x;
-                        state.classical_pick_y = pt.y;
-                        state.classical_location_mode = ClassicalLocationMode::Pick;
+                        state.config.classic.pick_x = pt.x;
+                        state.config.classic.pick_y = pt.y;
+                        state.config.classic.location_mode = ClassicalLocationMode::Pick;
                         set_text(state.classical_pick_x_input, &pt.x.to_string());
                         set_text(state.classical_pick_y_input, &pt.y.to_string());
                         let _ = SendMessageW(
@@ -728,7 +728,7 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                         );
                         state.is_picking_location = false;
                         let _ = KillTimer(Some(window), PICK_LOCATION_TIMER_ID);
-                        let start_str = vk_to_string(state.start_hotkey);
+                        let start_str = vk_to_string(state.config.general.start_hotkey);
                         set_text(
                             state.classical_status_label,
                             &format!("Picked ({}, {}). Press {start_str} to start.", pt.x, pt.y),

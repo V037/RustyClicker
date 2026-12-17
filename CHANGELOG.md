@@ -5,6 +5,13 @@
 ### Added
 
 - **Python Extension (`rusty_clicker`)**: Native PyO3 module exposing template matching, DXGI/GDI screen capture, Windows OCR and mouse clicks to Python (see `PYTHON_API.md`, build with `build_python.ps1`).
+- **Corner Fail-Safe on Every Monitor**: Moving the mouse into any corner of the monitor it is on stops a running clicker (previously only the primary monitor's top-left corner, and only for the image clicker).
+- **Run Outcome Messages**: When a clicker stops on its own (click limit reached, fail-safe, or an error such as a failed capture), the reason is shown instead of the clicker silently stopping.
+
+### Changed
+
+- **One Engine Runner**: Both clickers now run as jobs on a shared engine (`src/engine/`) with one stop/fail-safe/statistics path and mockable mouse and screen, replacing the two separate worker loops. Only one clicker runs at a time; starting one stops the other.
+- **Versioned Configuration**: All settings live in one sectioned, versioned `Config` (`src/config.rs`: `general`, `classic`, `image`) that the GUI edits directly. Existing preference files are migrated automatically on first launch; the file is now written atomically.
 
 ### Fixed
 
@@ -14,6 +21,13 @@
 - **Desktop Handle Leak**: Every capture opened a new input-desktop handle that could not be closed; the thread is now attached once.
 - **OCR Busy-Wait**: OCR blocked on the async result instead of polling every millisecond.
 - **Debug Output**: Removed a leftover `[GDI DEBUG]` console print from GDI capture.
+- **Always on Top Ignored at Launch**: The saved "Always on top" setting was applied before the window was shown and did not take effect until toggled.
+- **Always on Top Lost After a Run**: Starting a clicker forced the window topmost and stopping it always cleared topmost (and saved that), ignoring the user's setting.
+- **Two Clickers at Once**: The classic and image clickers could run at the same time; their stop logic interfered.
+- **Stuck Mouse Button**: If a double click failed half-way, the recovery always released the left button, even for right/middle clicks.
+- **Re-entrant Dialogs**: Message boxes and file dialogs ran while the window state was borrowed; a timer or hotkey arriving meanwhile could corrupt it. Messages are now queued and dialogs run outside the borrow.
+- **Lost Classic Interval**: Very old preference files that only stored `classical_delay_ms` reset the classic interval to the default; it is now migrated.
+- **Out-of-Range Settings**: Hand-edited or corrupted values (hotkeys, slot count, intervals) are clamped on load instead of being used as-is.
 
 ## [1.3.2] - 2026-10-18 (Stable)
 
