@@ -88,12 +88,6 @@ impl GdiCapture {
                 ));
             }
             let previous_bitmap = SelectObject(memory_dc, HGDIOBJ(bitmap.0));
-            println!(
-                "[GDI DEBUG] bitmap={:?}, type={}, prev={:?}",
-                bitmap,
-                windows::Win32::Graphics::Gdi::GetObjectType(HGDIOBJ(bitmap.0)),
-                previous_bitmap
-            );
             ReleaseDC(None, screen_dc);
             if previous_bitmap.0.is_null() || previous_bitmap.0 as isize == -1 {
                 let _ = DeleteObject(HGDIOBJ(bitmap.0));
