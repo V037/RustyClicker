@@ -1,4 +1,5 @@
 pub(crate) mod controls;
+pub(crate) mod dialogs;
 pub(crate) mod drawing;
 pub(crate) mod gdi;
 pub(crate) mod layout;

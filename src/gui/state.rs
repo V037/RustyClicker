@@ -1,5 +1,5 @@
 use super::{
-    DEFAULT_IMAGE_COUNT, IMAGE_BITMAP, MAX_IMAGE_COUNT, WINDOW_TITLE, gdi::OwnedGdiObject,
+    DEFAULT_IMAGE_COUNT, IMAGE_BITMAP, MAX_IMAGE_COUNT, gdi::OwnedGdiObject,
     layout::layout_controls, preferences::Theme,
 };
 use crate::classical_worker::{ClassicalWorkerConfig, ClassicalWorkerState, run_classical_clicker};
@@ -13,8 +13,6 @@ use crate::worker::{WorkerState, run_clicker};
 use image::ImageReader;
 use image::imageops::FilterType;
 use std::{
-    ffi::OsString,
-    os::windows::ffi::OsStringExt,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -31,12 +29,9 @@ use windows::{
         },
         UI::{
             Controls::BST_CHECKED,
-            Controls::Dialogs::{
-                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
-            },
             WindowsAndMessaging::{
                 BM_SETCHECK, CB_ADDSTRING, CB_RESETCONTENT, CB_SETCURSEL, GetClientRect,
-                HWND_NOTOPMOST, HWND_TOPMOST, MB_ICONERROR, MB_ICONWARNING, MB_OK, MessageBoxW,
+                HWND_NOTOPMOST, HWND_TOPMOST, MB_ICONERROR, MB_ICONWARNING, MESSAGEBOX_STYLE,
                 STM_SETIMAGE, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SendMessageW, SetWindowPos, SetWindowTextW, ShowWindow,
             },
@@ -199,6 +194,10 @@ pub(crate) struct AppState {
     pub(crate) dpi_scale: f32,
     pub(crate) preferences_path: Option<PathBuf>,
     pub(crate) worker: Option<Arc<WorkerState>>,
+    /// Message boxes requested while handling a window message. They are shown by the
+    /// window procedure after the handler returns, never while `AppState` is borrowed:
+    /// a message box runs a nested message loop that re-enters the window procedure.
+    pub(crate) pending_messages: std::cell::RefCell<Vec<(String, MESSAGEBOX_STYLE)>>,
 }
 
 impl AppState {
@@ -356,20 +355,16 @@ impl AppState {
             dpi_scale: 1.0,
             preferences_path,
             worker: None,
+            pending_messages: Default::default(),
         };
         state.load_preferences();
         state
     }
 
-    pub(crate) fn show_message(
-        &self,
-        text: &str,
-        icon: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
-    ) {
-        let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-        unsafe {
-            MessageBoxW(None, PCWSTR(text.as_ptr()), WINDOW_TITLE, MB_OK | icon);
-        }
+    pub(crate) fn show_message(&self, text: &str, icon: MESSAGEBOX_STYLE) {
+        self.pending_messages
+            .borrow_mut()
+            .push((text.to_owned(), icon));
     }
 
     pub(crate) fn refresh_slot_names(&self) {
@@ -610,7 +605,7 @@ impl AppState {
             worker.stop.store(true, Ordering::Release);
         }
 
-        self.set_always_on_top(window, true);
+        self.apply_topmost(window, true);
         if self.hide_when_active {
             unsafe {
                 let _ = ShowWindow(window, SW_HIDE);
@@ -829,84 +824,13 @@ impl AppState {
         }
     }
 
-    pub(crate) fn choose_image(&mut self, window: HWND, slot: usize) {
+    /// Stores the image chosen for `slot` (the file dialog runs in the window procedure,
+    /// outside any `AppState` borrow; see `dialogs`).
+    pub(crate) fn set_image_path(&mut self, window: HWND, slot: usize, path: PathBuf) {
         if slot >= self.image_count {
             self.show_message("Select a valid image slot.", MB_ICONWARNING);
             return;
         }
-        let mut file_buffer = [0u16; 32_768];
-        const FILTER: &[u16] = &[
-            b'I' as u16,
-            b'm' as u16,
-            b'a' as u16,
-            b'g' as u16,
-            b'e' as u16,
-            b' ' as u16,
-            b'f' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'p' as u16,
-            b'n' as u16,
-            b'g' as u16,
-            b';' as u16,
-            b'*' as u16,
-            b'.' as u16,
-            b'j' as u16,
-            b'p' as u16,
-            b'g' as u16,
-            b';' as u16,
-            b'*' as u16,
-            b'.' as u16,
-            b'j' as u16,
-            b'p' as u16,
-            b'e' as u16,
-            b'g' as u16,
-            b';' as u16,
-            b'*' as u16,
-            b'.' as u16,
-            b'b' as u16,
-            b'm' as u16,
-            b'p' as u16,
-            0,
-            b'A' as u16,
-            b'l' as u16,
-            b'l' as u16,
-            b' ' as u16,
-            b'f' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'*' as u16,
-            0,
-            0,
-        ];
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: window,
-            lpstrFilter: PCWSTR(FILTER.as_ptr()),
-            lpstrFile: windows::core::PWSTR(file_buffer.as_mut_ptr()),
-            nMaxFile: file_buffer.len() as u32,
-            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
-            ..Default::default()
-        };
-        let selected = unsafe { GetOpenFileNameW(&mut dialog).as_bool() };
-        if !selected {
-            return;
-        }
-        let end = file_buffer
-            .iter()
-            .position(|character| *character == 0)
-            .unwrap_or(file_buffer.len());
-        let path = PathBuf::from(OsString::from_wide(&file_buffer[..end]));
         self.paths[slot] = Some(path);
         self.refresh_slot_names();
         self.update_menu_summary();
@@ -963,7 +887,7 @@ impl AppState {
         if let Some(worker) = &self.worker
             && worker.running.load(Ordering::Acquire)
         {
-            self.set_always_on_top(window, true);
+            self.apply_topmost(window, true);
             return;
         }
 
@@ -1008,7 +932,11 @@ impl AppState {
             templates.push(template);
         }
 
-        self.set_always_on_top(window, true);
+        // Only one clicker may drive the mouse at a time.
+        if let Some(classical) = self.classical_worker.take() {
+            classical.stop.store(true, Ordering::Release);
+        }
+        self.apply_topmost(window, true);
         if self.hide_when_active {
             unsafe {
                 let _ = ShowWindow(window, SW_HIDE);
@@ -1045,7 +973,32 @@ impl AppState {
         }
     }
 
+    /// Puts the window above (or back among) other windows without touching the saved
+    /// "Always on top" preference. Used while a clicker runs.
+    pub(crate) fn apply_topmost(&self, window: HWND, topmost: bool) {
+        if window.0.is_null() {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                window,
+                Some(if topmost {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                }),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     pub(crate) fn restore_window(&self, window: HWND) {
+        // A run temporarily forces the window on top; go back to the user's choice.
+        self.apply_topmost(window, self.always_on_top);
         if !window.0.is_null() {
             unsafe {
                 let _ = ShowWindow(window, SW_SHOW);

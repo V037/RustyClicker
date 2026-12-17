@@ -83,11 +83,13 @@ pub fn send_mouse_click(button: ClickButton) -> Result<(), CoreError> {
     }
 
     if inserted > 0 {
+        // Release the button that was actually pressed (was always LEFTUP, which left
+        // a right or middle button stuck down).
         let release = INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
-                    dwFlags: MOUSEEVENTF_LEFTUP,
+                    dwFlags: up_flag,
                     ..Default::default()
                 },
             },

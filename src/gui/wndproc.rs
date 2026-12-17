@@ -16,6 +16,7 @@ use super::{
     ID_THEME_COMBO, ID_THREAD_COUNT_COMBO, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
     PICK_LOCATION_TIMER_ID, TIMER_ID,
     controls::create_controls,
+    dialogs,
     drawing::{draw_button, draw_cursor_icon, draw_empty_preview},
     layout::{layout_controls, scale, update_ui_font},
     preferences::{ClassicalLocationMode, ClassicalRepeatMode, rgb, vk_to_string},
@@ -101,6 +102,78 @@ pub(crate) unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    unsafe {
+        let state_ptr = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut AppState;
+        let result = if message == WM_COMMAND && !state_ptr.is_null() {
+            match handle_dialog_command(window, state_ptr, wparam.0 & 0xffff) {
+                Some(result) => result,
+                None => handle_message(window, message, wparam, lparam),
+            }
+        } else {
+            handle_message(window, message, wparam, lparam)
+        };
+        show_pending_messages(window);
+        result
+    }
+}
+
+/// Commands that open a file dialog. The dialog's nested message loop re-enters
+/// `window_proc`, so no `&mut AppState` may be alive while it is open: read what is
+/// needed, drop the borrow, show the dialog, then apply the result with a new borrow.
+unsafe fn handle_dialog_command(
+    window: HWND,
+    state_ptr: *mut AppState,
+    id: usize,
+) -> Option<LRESULT> {
+    unsafe {
+        match id {
+            ID_SELECT_IMAGE => {
+                let slot = (*state_ptr).selected_slot;
+                if let Some(path) = dialogs::open_file(window, dialogs::IMAGE_FILTER) {
+                    (*state_ptr).set_image_path(window, slot, path);
+                }
+            }
+            super::logic_gui::ID_LOGIC_SAVE_BTN => {
+                if let Some(json) = (*state_ptr).logic_json()
+                    && let Some(path) = dialogs::save_file(window, dialogs::JSON_FILTER, "json")
+                {
+                    (*state_ptr).export_logic_to(&path, &json);
+                }
+            }
+            super::logic_gui::ID_LOGIC_LOAD_BTN => {
+                if let Some(path) = dialogs::open_file(window, dialogs::JSON_FILTER) {
+                    (*state_ptr).import_logic_from(&path);
+                }
+            }
+            _ => return None,
+        }
+        Some(LRESULT(0))
+    }
+}
+
+/// Shows message boxes queued by `AppState::show_message`, with no `AppState` borrow alive.
+unsafe fn show_pending_messages(window: HWND) {
+    unsafe {
+        let state_ptr = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut AppState;
+        if state_ptr.is_null() {
+            return;
+        }
+        let pending = std::mem::take(&mut *(*state_ptr).pending_messages.borrow_mut());
+        for (text, icon) in pending {
+            let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+            use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, MB_OK, MessageBoxW};
+            let owner = IsWindowVisible(window).as_bool().then_some(window);
+            MessageBoxW(
+                owner,
+                windows::core::PCWSTR(text.as_ptr()),
+                super::WINDOW_TITLE,
+                MB_OK | icon,
+            );
+        }
+    }
+}
+
+unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         if message == WM_NCCREATE {
             let create_info =
@@ -291,8 +364,6 @@ pub(crate) unsafe extern "system" fn window_proc(
                     if let Ok(selected) = usize::try_from(selected) {
                         state.select_slot(window, selected);
                     }
-                } else if id == ID_SELECT_IMAGE {
-                    state.choose_image(window, state.selected_slot);
                 } else if id == ID_CLEAR_IMAGE {
                     state.clear_selected_image(window);
                 } else if id == ID_START {
@@ -327,7 +398,7 @@ pub(crate) unsafe extern "system" fn window_proc(
                     ..=super::logic_gui::ID_LOGIC_LOAD_BTN)
                     .contains(&id)
                 {
-                    state.handle_logic_command(window, id);
+                    state.handle_logic_command(id);
                 } else if id == ID_ALWAYS_ON_TOP {
                     let checked = SendMessageW(
                         state.always_on_top_checkbox,
