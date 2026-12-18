@@ -1,7 +1,7 @@
 use crate::core::CoreError;
 
 /// Converts RGB bytes to grayscale using OpenCV-compatible fixed-point coefficients.
-pub(crate) fn rgb_to_gray(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, CoreError> {
+pub fn rgb_to_gray(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, CoreError> {
     let expected_bytes = usize::try_from(width)
         .ok()
         .and_then(|width| {
@@ -19,19 +19,19 @@ pub(crate) fn rgb_to_gray(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>
         });
     }
     let mut gray = Vec::with_capacity(expected_bytes / 3);
-    for pixel in rgb.chunks_exact(3) {
+    for pixel in rgb.as_chunks::<3>().0 {
         gray.push(rgb_pixel_to_gray(pixel[0], pixel[1], pixel[2]));
     }
     Ok(gray)
 }
 
 #[inline]
-pub(crate) fn rgb_pixel_to_gray(red: u8, green: u8, blue: u8) -> u8 {
+pub fn rgb_pixel_to_gray(red: u8, green: u8, blue: u8) -> u8 {
     let gray = 4_899 * u32::from(red) + 9_617 * u32::from(green) + 1_868 * u32::from(blue) + 8_192;
     (gray >> 14) as u8
 }
 
-pub(crate) fn bgra_to_gray(
+pub fn bgra_to_gray(
     bgra: &[u8],
     width: u32,
     height: u32,
@@ -55,7 +55,7 @@ pub(crate) fn bgra_to_gray(
     }
     let pixel_count = expected_bytes / 4;
     gray.resize(pixel_count, 0);
-    for (pixel, output) in bgra.chunks_exact(4).zip(gray) {
+    for (pixel, output) in bgra.as_chunks::<4>().0.iter().zip(gray) {
         *output = rgb_pixel_to_gray(pixel[2], pixel[1], pixel[0]);
     }
     Ok(())

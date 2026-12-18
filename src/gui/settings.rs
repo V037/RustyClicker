@@ -16,7 +16,6 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{CB_SETCURSEL, MB_ICONERROR, MB_ICONWARNING, SendMessageW},
 };
 
-pub(crate) const DEFAULT_IMAGE_COUNT: usize = 3;
 pub(crate) const ID_SETTINGS_DELAY_LABEL: usize = 300;
 pub(crate) const ID_SETTINGS_THEME_LABEL: usize = 301;
 pub(crate) const ID_SETTINGS_SLOT_COUNT_LABEL: usize = 305;
@@ -156,16 +155,19 @@ impl AppState {
 
     pub(crate) fn set_click_delay(&mut self, delay: u64) {
         if !(MIN_CLICK_DELAY_MS..=MAX_CLICK_DELAY_MS).contains(&delay) {
-            set_text(self.click_delay_input, &self.click_delay_ms.to_string());
+            set_text(
+                self.click_delay_input,
+                &self.config.image.click_delay_ms.to_string(),
+            );
             self.show_message(
                 "Enter a click interval between 1 and 10000 milliseconds.",
                 MB_ICONWARNING,
             );
             return;
         }
-        self.click_delay_ms = delay;
-        if let Some(worker) = &self.worker {
-            worker.click_delay_ms.store(delay, Ordering::Release);
+        self.config.image.click_delay_ms = delay;
+        if let Some(live) = self.run.as_ref().and_then(|run| run.image_live.as_ref()) {
+            live.click_delay_ms.store(delay, Ordering::Release);
         }
         set_text(self.click_delay_input, &delay.to_string());
         self.update_menu_summary();
@@ -177,9 +179,9 @@ impl AppState {
             self.show_message("Select a valid matching thread count.", MB_ICONWARNING);
             return;
         };
-        self.match_threads = threads;
-        if let Some(worker) = &self.worker {
-            worker.match_threads.store(threads, Ordering::Release);
+        self.config.image.match_threads = threads;
+        if let Some(live) = self.run.as_ref().and_then(|run| run.image_live.as_ref()) {
+            live.match_threads.store(threads, Ordering::Release);
         }
         self.update_menu_summary();
         self.save_preferences();
@@ -187,11 +189,14 @@ impl AppState {
 
     pub(crate) fn set_image_count(&mut self, window: HWND, count: usize) {
         if !(1..=MAX_IMAGE_COUNT).contains(&count) {
-            set_text(self.slot_count_input, &self.image_count.to_string());
+            set_text(
+                self.slot_count_input,
+                &self.config.image.slot_count.to_string(),
+            );
             self.show_message("Choose between 1 and 99 image slots.", MB_ICONWARNING);
             return;
         }
-        self.image_count = count;
+        self.config.image.slot_count = count;
         if self.selected_slot >= count {
             self.selected_slot = count - 1;
         }
@@ -226,7 +231,7 @@ impl AppState {
                 self.show_message("Could not create the window-color brush.", MB_ICONERROR);
                 return;
             }
-            self.theme = theme;
+            self.config.general.theme = theme;
             self.background_brush = new_brush;
             self.surface_brush = new_surface_brush;
             let _ = InvalidateRect(Some(window), None, true);

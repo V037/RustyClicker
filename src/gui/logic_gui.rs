@@ -5,16 +5,12 @@ use super::{
     state::{AppState, set_text},
 };
 use serde::{Deserialize, Serialize};
-use std::{ffi::OsString, fs, os::windows::ffi::OsStringExt, path::PathBuf};
+use std::fs;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         UI::{
             Controls::{
-                Dialogs::{
-                    GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT,
-                    OFN_PATHMUSTEXIST, OPENFILENAMEW,
-                },
                 HTREEITEM, TVI_LAST, TVI_ROOT, TVIF_PARAM, TVIF_TEXT, TVINSERTSTRUCTW,
                 TVINSERTSTRUCTW_0, TVITEMW, TVM_DELETEITEM, TVM_INSERTITEMW, TVS_HASBUTTONS,
                 TVS_HASLINES, TVS_LINESATROOT, TVS_SHOWSELALWAYS,
@@ -25,7 +21,7 @@ use windows::{
             },
         },
     },
-    core::{PCWSTR, PWSTR, w},
+    core::{PWSTR, w},
 };
 
 pub(crate) const ID_LOGIC_BUTTON: usize = 15;
@@ -842,7 +838,7 @@ impl AppState {
         }
     }
 
-    pub(crate) fn handle_logic_command(&mut self, window: HWND, id: usize) {
+    pub(crate) fn handle_logic_command(&mut self, id: usize) {
         match id {
             ID_LOGIC_ADD_CLICK_BTN => {
                 let parent = self.logic_selected_node_id;
@@ -899,12 +895,8 @@ impl AppState {
             ID_LOGIC_APPLY_BTN => {
                 self.apply_node_property_edits();
             }
-            ID_LOGIC_SAVE_BTN => {
-                self.export_logic_json(window);
-            }
-            ID_LOGIC_LOAD_BTN => {
-                self.import_logic_json(window);
-            }
+            // Save / Load open file dialogs and are handled in the window procedure
+            // before `AppState` is borrowed (see `dialogs`).
             _ => {}
         }
     }
@@ -966,77 +958,20 @@ impl AppState {
         set_text(self.logic_status_label, "Applied node parameters.");
     }
 
-    fn export_logic_json(&mut self, window: HWND) {
-        let doc = self.logic_state.to_document();
-        let json_text = match serde_json::to_string_pretty(&doc) {
-            Ok(s) => s,
+    /// Serializes the current tree, or reports why it could not.
+    pub(crate) fn logic_json(&self) -> Option<String> {
+        match serde_json::to_string_pretty(&self.logic_state.to_document()) {
+            Ok(json) => Some(json),
             Err(e) => {
                 self.show_message(&format!("Failed to serialize logic: {e}"), MB_ICONERROR);
-                return;
+                None
             }
-        };
-
-        let mut file_buffer = [0u16; 32_768];
-        const FILTER: &[u16] = &[
-            b'J' as u16,
-            b'S' as u16,
-            b'O' as u16,
-            b'N' as u16,
-            b' ' as u16,
-            b'F' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'j' as u16,
-            b's' as u16,
-            b'o' as u16,
-            b'n' as u16,
-            0,
-            b'A' as u16,
-            b'l' as u16,
-            b'l' as u16,
-            b' ' as u16,
-            b'F' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'*' as u16,
-            0,
-            0,
-        ];
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: window,
-            lpstrFilter: PCWSTR(FILTER.as_ptr()),
-            lpstrFile: PWSTR(file_buffer.as_mut_ptr()),
-            nMaxFile: file_buffer.len() as u32,
-            Flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST,
-            ..Default::default()
-        };
-
-        let saved = unsafe { GetSaveFileNameW(&mut dialog).as_bool() };
-        if !saved {
-            return;
         }
+    }
 
-        let end = file_buffer
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(file_buffer.len());
-        let mut path = PathBuf::from(OsString::from_wide(&file_buffer[..end]));
-        if path.extension().is_none() {
-            path.set_extension("json");
-        }
-
-        if let Err(e) = fs::write(&path, json_text) {
+    /// Writes an already serialized tree to `path` (chosen by the caller's dialog).
+    pub(crate) fn export_logic_to(&mut self, path: &std::path::Path, json: &str) {
+        if let Err(e) = fs::write(path, json) {
             self.show_message(&format!("Could not save logic to file: {e}"), MB_ICONERROR);
         } else {
             set_text(
@@ -1049,65 +984,9 @@ impl AppState {
         }
     }
 
-    fn import_logic_json(&mut self, window: HWND) {
-        let mut file_buffer = [0u16; 32_768];
-        const FILTER: &[u16] = &[
-            b'J' as u16,
-            b'S' as u16,
-            b'O' as u16,
-            b'N' as u16,
-            b' ' as u16,
-            b'F' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'j' as u16,
-            b's' as u16,
-            b'o' as u16,
-            b'n' as u16,
-            0,
-            b'A' as u16,
-            b'l' as u16,
-            b'l' as u16,
-            b' ' as u16,
-            b'F' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'*' as u16,
-            0,
-            0,
-        ];
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: window,
-            lpstrFilter: PCWSTR(FILTER.as_ptr()),
-            lpstrFile: PWSTR(file_buffer.as_mut_ptr()),
-            nMaxFile: file_buffer.len() as u32,
-            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
-            ..Default::default()
-        };
-
-        let opened = unsafe { GetOpenFileNameW(&mut dialog).as_bool() };
-        if !opened {
-            return;
-        }
-
-        let end = file_buffer
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(file_buffer.len());
-        let path = PathBuf::from(OsString::from_wide(&file_buffer[..end]));
-
-        let contents = match fs::read_to_string(&path) {
+    /// Loads a tree from `path` (chosen by the caller's dialog).
+    pub(crate) fn import_logic_from(&mut self, path: &std::path::Path) {
+        let contents = match fs::read_to_string(path) {
             Ok(c) => c,
             Err(e) => {
                 self.show_message(&format!("Could not read file: {e}"), MB_ICONERROR);

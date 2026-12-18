@@ -29,14 +29,19 @@ RustyClicker is a lightweight Windows desktop autoclicker suite written in Rust.
 - `src/matching/`: template preparation, grayscale conversion, and Rayon matching pool.
 - `src/capture/`: hybrid capture engine: GPU-accelerated DirectX 11 / DXGI Desktop Duplication (`dxgi.rs`) with sub-millisecond texture staging, automatic multi-monitor prioritization, and transparent fallback to GDI `BitBlt` (`screen.rs`).
 - `src/input/`: Windows `SendInput` mouse click injection (`ClickButton` support for Left, Right, Middle).
-- `src/worker.rs`: image clicker worker thread loop and interruptible sleep.
-- `src/classical_worker.rs`: classical direct cursor clicking worker loop with millisecond precision, atomic CPS and click count tracking.
+- `src/config.rs`: the single, versioned user configuration (`Config` with `general`, `classic`, `image` sections), defaults, range clamping (`normalize`), migration of the old flat preference format, atomic load/save. The GUI edits `AppState.config` directly and calls `save_preferences`. New settings: add a defaulted field here.
+- `src/engine/`: the clicker runtime, independent of the GUI.
+  - `runner.rs`: `Job` trait, `JobContext` (stop flag, per-monitor corner fail-safe via `checkpoint`, click/scan statistics), `RunHandle` (shared run state, stop request, `StopReason` outcome), `spawn`/`run_blocking`.
+  - `jobs.rs`: `ClassicJob` (interval/random offset/repeat limit/pick location) and `ImageJob` (template scan and click, live-tunable click delay and threads).
+  - `io.rs`: `Mouse` and `Screen` traits with the real Win32 implementations; tests use fakes (`tests.rs`).
+  - New automations (e.g. the Logic Builder executor) should be a `Job`; the GUI starts it with `AppState::begin_run` and gets `WM_RUN_FINISHED` when it ends.
 - `src/gui/`:
   - `mod.rs`: common controls initialization, window creation, and control IDs.
   - `controls.rs`: Win32 control creation (`create_control`) for header, main menu dashboard, classical clicker, image clicker, settings panel, and logic tree panel. Subclasses hotkey edit controls with `hotkey_input_proc` for single-keypress rebinding.
   - `drawing.rs`: custom button owner-drawing (`draw_button`), empty image preview border, and vector 8-tooth mechanical gear rendering (`draw_gear`).
   - `layout.rs`: dynamic DPI-aware control positioning and font sizing for header, main menu cards, classical clicker view, image clicker view, settings view, and logic builder.
-  - `preferences.rs`: user preferences serialization with theme, hotkeys (`start_hotkey`, `stop_hotkey`, `close_hotkey`), stealth mode (`hide_when_active`), and virtual key translation (`vk_to_string`).
+  - `preferences.rs`: GUI glue for `crate::config` (load with startup warnings, save with error reporting), color helpers, and virtual key translation (`vk_to_string`).
+  - `dialogs.rs`: open/save file dialogs. Run them before borrowing `AppState` (they pump messages); `AppState::show_message` queues message boxes shown after the handler returns.
   - `settings.rs`: settings panel with themes, interactive hotkey fields, always-on-top, and hide-when-active.
   - `logic_gui.rs`: **Behavior Tree Logic Builder panel**:
     - Two-pane Win32 view: Left pane with `SysTreeView32` and action buttons (`+ Click`, `+ Repeat`, `+ If/Else`, `Delete`). Right pane with property inspector edit controls and `Apply Changes`.
@@ -45,14 +50,15 @@ RustyClicker is a lightweight Windows desktop autoclicker suite written in Rust.
   - `state.rs`: centralized `AppState` struct managing all handles and unified panel navigation via `ActivePanel` (`MainMenu`, `Classical`, `Clicker`, `Logic`, `Settings`), `set_panel`, dynamic status/tip label updating (`update_hotkey_labels`), and window restore logic.
   - `wndproc.rs`: message routing, context-sensitive start hotkey routing, global stop/close execution, window dragging, `WM_CTLCOLORSTATIC` theming, and worker timer updates.
 - `src/tests/`:
-  - `algorithms_tests.rs`: matching, grayscale conversion, DPI scaling, hotkey formatting, preferences round-tripping, and scan benchmarks.
+  - `algorithms_tests.rs`: matching, grayscale conversion, DPI scaling, hotkey formatting, preference migration, and scan benchmarks.
   - `logic_tests.rs`: behavior tree JSON serialization, hierarchy integrity, and node CRUD operations.
-- Total 26 automated tests pass in release mode.
+- Total 52 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
 - Matching uses `corrmatch` 0.2.5 with `rayon` and `simd` features (ZNCC coarse-to-fine).
+- Pyramid depth follows template size (`pyramid_levels`), and when the first pass has no hit scoring >= 0.99, `find_match_detailed` retries with one-pixel-shifted template variants to recover targets misaligned with the pyramid grid. The same engine is published standalone as FerrisEye (<https://github.com/V037/FerrisEye>).
 - Matching thread choices are **1, 2, 4, and 8**, with **2** as the default.
 - Click interval accepts integer values from **1 to 10,000 ms**, default **100 ms**.
-- Classical clicker interval accepts integers from **0 to 10,000 ms** (0 = uncapped), default **50 ms**, button choice Left/Right/Middle.
-- Preferences are saved as `%APPDATA%\RustyClicker\rusty_clicker.json`, falling back to `%LOCALAPPDATA%`.
+- Classical clicker interval is hours + minutes + seconds + milliseconds (0 = uncapped, max 24 h), default **100 ms**, button choice Left/Right/Middle.
+- Preferences are saved as `%APPDATA%\RustyClicker\rusty_clicker.json`, falling back to `%LOCALAPPDATA%`. The file is versioned (`"version": 2`); unversioned files from 1.3.x and older are migrated on load.
 - Release builds are optimized, use LTO, one codegen unit, and strip symbols.
 - License: PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`), permitting personal/hobbyist/educational use while strictly forbidding commercial sale and unauthorized redistribution.
 

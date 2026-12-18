@@ -1,4 +1,5 @@
 pub(crate) mod controls;
+pub(crate) mod dialogs;
 pub(crate) mod drawing;
 pub(crate) mod gdi;
 pub(crate) mod layout;
@@ -10,11 +11,8 @@ pub(crate) mod wndproc;
 
 #[cfg(test)]
 pub(crate) use layout::scale;
-#[cfg(test)]
-pub(crate) use preferences::{Preferences, Theme};
 pub(crate) use state::AppState;
 
-use settings::DEFAULT_IMAGE_COUNT;
 use windows::{
     Win32::{
         Foundation::HINSTANCE,
@@ -37,10 +35,10 @@ use windows::{
 pub(crate) const WINDOW_CLASS: PCWSTR = w!("RustImageClickerWindow");
 pub(crate) const WINDOW_TITLE: PCWSTR = w!("RustyClicker");
 pub(crate) const DEFAULT_WINDOW_WIDTH: i32 = 360;
-pub(crate) const DEFAULT_WINDOW_HEIGHT: i32 = 330;
-pub(crate) const MIN_WINDOW_WIDTH: i32 = 320;
-pub(crate) const MIN_WINDOW_HEIGHT: i32 = 330;
-pub(crate) const MAX_IMAGE_COUNT: usize = 99;
+pub(crate) const DEFAULT_WINDOW_HEIGHT: i32 = 440;
+pub(crate) const MIN_WINDOW_WIDTH: i32 = 330;
+pub(crate) const MIN_WINDOW_HEIGHT: i32 = 380;
+pub(crate) use crate::config::MAX_IMAGE_COUNT;
 pub(crate) const TIMER_ID: usize = 1;
 pub(crate) const ID_START: usize = 10;
 pub(crate) const ID_STOP: usize = 11;
@@ -88,11 +86,28 @@ pub(crate) const ID_HOTKEY_CLOSE_LABEL: usize = 321;
 pub(crate) const ID_HOTKEY_INSTRUCTION: usize = 322;
 pub(crate) const ID_SETTINGS_HEADING: usize = 323;
 pub(crate) const ID_CLASSICAL_STATUS_LABEL: usize = 324;
+pub(crate) const ID_CLASSICAL_HOURS_INPUT: usize = 325;
+pub(crate) const ID_CLASSICAL_MINS_INPUT: usize = 326;
+pub(crate) const ID_CLASSICAL_SECS_INPUT: usize = 327;
+pub(crate) const ID_CLASSICAL_RANDOM_CHECK: usize = 328;
+pub(crate) const ID_CLASSICAL_RANDOM_INPUT: usize = 329;
+pub(crate) const ID_CLASSICAL_CLICK_TYPE_COMBO: usize = 330;
+pub(crate) const ID_CLASSICAL_REPEAT_STOP_RADIO: usize = 331;
+pub(crate) const ID_CLASSICAL_REPEAT_COUNT_RADIO: usize = 332;
+pub(crate) const ID_CLASSICAL_REPEAT_COUNT_INPUT: usize = 333;
+pub(crate) const ID_CLASSICAL_LOCATION_CURRENT_RADIO: usize = 334;
+pub(crate) const ID_CLASSICAL_LOCATION_PICK_RADIO: usize = 335;
+pub(crate) const ID_CLASSICAL_PICK_BUTTON: usize = 336;
+pub(crate) const ID_CLASSICAL_PICK_X_INPUT: usize = 337;
+pub(crate) const ID_CLASSICAL_PICK_Y_INPUT: usize = 338;
+pub(crate) const PICK_LOCATION_TIMER_ID: usize = 2;
+/// Posted by a run's thread when its job ends (see `engine::spawn`).
+pub(crate) const WM_RUN_FINISHED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 pub(crate) const BUTTON_STYLE: u32 = windows::Win32::UI::WindowsAndMessaging::BS_OWNERDRAW as u32;
 pub(crate) const IMAGE_BITMAP: usize = 0;
 
 /// Registers the window class and runs the native UI message loop.
-pub(crate) fn run() {
+pub fn run() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let icc = windows::Win32::UI::Controls::INITCOMMONCONTROLSEX {
@@ -121,7 +136,10 @@ pub(crate) fn run() {
             }
         };
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        let icon = match LoadIconW(Some(instance), PCWSTR(1usize as *const u16)) {
+        // MAKEINTRESOURCEW(1): resource id 1, not a real pointer.
+        #[allow(clippy::manual_dangling_ptr)]
+        let icon_id = PCWSTR(1usize as *const u16);
+        let icon = match LoadIconW(Some(instance), icon_id) {
             Ok(icon) => icon,
             Err(error) => {
                 let text: Vec<u16> = error.to_string().encode_utf16().chain(Some(0)).collect();
@@ -185,9 +203,15 @@ pub(crate) fn run() {
         };
         let _ = ShowWindow(window, SW_SHOW);
         let _ = UpdateWindow(window);
+        // Applying HWND_TOPMOST during WM_CREATE (before the window is shown) does not
+        // stick, so the saved "Always on top" was never in effect after launch.
+        state.apply_topmost(window, state.config.general.always_on_top);
         if let Err(error) = state.refresh_preview(window) {
             state.show_message(&error, MB_ICONERROR);
         }
+        // Startup warnings (e.g. from loading preferences) were queued before the window
+        // existed; show them now that it is on screen.
+        wndproc::show_pending_messages(window);
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {

@@ -1,27 +1,11 @@
-use super::{
-    DEFAULT_IMAGE_COUNT, IMAGE_BITMAP, MAX_IMAGE_COUNT, WINDOW_TITLE, gdi::OwnedGdiObject,
-    layout::layout_controls, preferences::Theme,
-};
-use crate::classical_worker::{ClassicalWorkerState, run_classical_clicker};
-use crate::gui::preferences::{
-    DEFAULT_CLASSICAL_DELAY_MS, DEFAULT_CLOSE_HOTKEY, DEFAULT_START_HOTKEY, DEFAULT_STOP_HOTKEY,
-    vk_to_string,
-};
+use super::{IMAGE_BITMAP, gdi::OwnedGdiObject, layout::layout_controls};
+use crate::engine::{ClassicJob, ImageJob, ImageLiveSettings, Job, JobKind, RunHandle, StopReason};
+use crate::gui::preferences::vk_to_string;
 use crate::input::ClickButton;
-use crate::matching::{DEFAULT_MATCH_THREADS, PreparedTemplate, default_click_delay_ms};
-use crate::worker::{WorkerState, run_clicker};
+use crate::matching::{MATCH_CONFIDENCE, PreparedTemplate};
 use image::ImageReader;
 use image::imageops::FilterType;
-use std::{
-    ffi::OsString,
-    os::windows::ffi::OsStringExt,
-    path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-    },
-    thread,
-};
+use std::{path::PathBuf, sync::Arc};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT, WPARAM},
@@ -31,12 +15,9 @@ use windows::{
         },
         UI::{
             Controls::BST_CHECKED,
-            Controls::Dialogs::{
-                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
-            },
             WindowsAndMessaging::{
                 BM_SETCHECK, CB_ADDSTRING, CB_RESETCONTENT, CB_SETCURSEL, GetClientRect,
-                HWND_NOTOPMOST, HWND_TOPMOST, MB_ICONERROR, MB_ICONWARNING, MB_OK, MessageBoxW,
+                HWND_NOTOPMOST, HWND_TOPMOST, MB_ICONERROR, MB_ICONWARNING, MESSAGEBOX_STYLE,
                 STM_SETIMAGE, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SendMessageW, SetWindowPos, SetWindowTextW, ShowWindow,
             },
@@ -54,10 +35,15 @@ pub(crate) enum ActivePanel {
     Settings,
 }
 
+/// A job started from the GUI.
+pub(crate) struct ActiveRun {
+    pub(crate) handle: Arc<RunHandle>,
+    /// Image-clicker settings that the Settings panel may change mid-run.
+    pub(crate) image_live: Option<Arc<ImageLiveSettings>>,
+}
+
 pub(crate) struct AppState {
     pub(crate) active_panel: ActivePanel,
-    pub(crate) paths: [Option<PathBuf>; MAX_IMAGE_COUNT],
-    pub(crate) image_count: usize,
     pub(crate) clicker_controls: Vec<HWND>,
     pub(crate) menu_controls: Vec<HWND>,
     pub(crate) settings_controls: Vec<HWND>,
@@ -69,17 +55,43 @@ pub(crate) struct AppState {
     pub(crate) classical_subtitle: HWND,
     pub(crate) classical_delay_label: HWND,
     pub(crate) classical_delay_input: HWND,
+    pub(crate) classical_hours_input: HWND,
+    pub(crate) classical_mins_input: HWND,
+    pub(crate) classical_secs_input: HWND,
+    pub(crate) classical_millis_input: HWND,
+    pub(crate) classical_hours_label: HWND,
+    pub(crate) classical_mins_label: HWND,
+    pub(crate) classical_secs_label: HWND,
+    pub(crate) classical_millis_label: HWND,
+    pub(crate) classical_random_checkbox: HWND,
+    pub(crate) classical_random_input: HWND,
+    pub(crate) classical_random_label: HWND,
+    pub(crate) classical_options_title: HWND,
     pub(crate) classical_button_label: HWND,
     pub(crate) classical_button_combo: HWND,
+    pub(crate) classical_click_type_label: HWND,
+    pub(crate) classical_click_type_combo: HWND,
+    pub(crate) classical_repeat_title: HWND,
+    pub(crate) classical_repeat_stopped_radio: HWND,
+    pub(crate) classical_repeat_count_radio: HWND,
+    pub(crate) classical_repeat_count_input: HWND,
+    pub(crate) classical_repeat_count_label: HWND,
+    pub(crate) classical_location_title: HWND,
+    pub(crate) classical_location_current_radio: HWND,
+    pub(crate) classical_location_pick_radio: HWND,
+    pub(crate) classical_pick_button: HWND,
+    pub(crate) classical_pick_x_label: HWND,
+    pub(crate) classical_pick_x_input: HWND,
+    pub(crate) classical_pick_y_label: HWND,
+    pub(crate) classical_pick_y_input: HWND,
     pub(crate) classical_status_label: HWND,
     pub(crate) classical_stats_label: HWND,
     pub(crate) classical_start_button: HWND,
     pub(crate) classical_stop_button: HWND,
     pub(crate) classical_close_button: HWND,
     pub(crate) classical_always_on_top_checkbox: HWND,
-    pub(crate) classical_delay_ms: u64,
-    pub(crate) classical_button: ClickButton,
-    pub(crate) classical_worker: Option<Arc<ClassicalWorkerState>>,
+    pub(crate) is_picking_location: bool,
+    pub(crate) pick_released: bool,
     pub(crate) menu_status_title: HWND,
     pub(crate) menu_summary_label: HWND,
     pub(crate) menu_hotkey_label: HWND,
@@ -108,10 +120,6 @@ pub(crate) struct AppState {
     pub(crate) slot_count_input: HWND,
     pub(crate) thread_count_combo: HWND,
     pub(crate) settings_open: bool,
-    pub(crate) start_hotkey: u32,
-    pub(crate) stop_hotkey: u32,
-    pub(crate) close_hotkey: u32,
-    pub(crate) hide_when_active: bool,
     pub(crate) start_hotkey_input: HWND,
     pub(crate) stop_hotkey_input: HWND,
     pub(crate) close_hotkey_input: HWND,
@@ -147,33 +155,28 @@ pub(crate) struct AppState {
     pub(crate) selected_slot: usize,
     pub(crate) preview_bitmap: OwnedGdiObject<HBITMAP>,
     pub(crate) preview_source: Option<image::DynamicImage>,
-    pub(crate) always_on_top: bool,
-    pub(crate) click_delay_ms: u64,
-    pub(crate) match_threads: usize,
-    pub(crate) theme: Theme,
     pub(crate) background_brush: OwnedGdiObject<HBRUSH>,
     pub(crate) surface_brush: OwnedGdiObject<HBRUSH>,
     pub(crate) font: OwnedGdiObject<HFONT>,
     pub(crate) heading_font: OwnedGdiObject<HFONT>,
     pub(crate) dpi_scale: f32,
-    pub(crate) preferences_path: Option<PathBuf>,
-    pub(crate) worker: Option<Arc<WorkerState>>,
+    /// The automation currently running (classic or image clicker), if any. Only one
+    /// job drives the mouse at a time.
+    pub(crate) run: Option<ActiveRun>,
+    /// All user settings. The single source of truth: edit it, then `save_preferences`.
+    pub(crate) config: crate::config::Config,
+    pub(crate) config_path: Option<PathBuf>,
+    /// Message boxes requested while handling a window message. They are shown by the
+    /// window procedure after the handler returns, never while `AppState` is borrowed:
+    /// a message box runs a nested message loop that re-enters the window procedure.
+    pub(crate) pending_messages: std::cell::RefCell<Vec<(String, MESSAGEBOX_STYLE)>>,
 }
 
 impl AppState {
     /// Loads saved preferences and initializes native-window state before controls are created.
     pub(crate) fn new() -> Self {
-        let preferences_path = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("LOCALAPPDATA"))
-            .map(|directory| {
-                PathBuf::from(directory)
-                    .join("RustyClicker")
-                    .join("rusty_clicker.json")
-            });
         let mut state = Self {
             active_panel: ActivePanel::MainMenu,
-            paths: std::array::from_fn(|_| None),
-            image_count: DEFAULT_IMAGE_COUNT,
             clicker_controls: Vec::with_capacity(16),
             menu_controls: Vec::with_capacity(12),
             settings_controls: Vec::with_capacity(9),
@@ -185,17 +188,43 @@ impl AppState {
             classical_subtitle: HWND::default(),
             classical_delay_label: HWND::default(),
             classical_delay_input: HWND::default(),
+            classical_hours_input: HWND::default(),
+            classical_mins_input: HWND::default(),
+            classical_secs_input: HWND::default(),
+            classical_millis_input: HWND::default(),
+            classical_hours_label: HWND::default(),
+            classical_mins_label: HWND::default(),
+            classical_secs_label: HWND::default(),
+            classical_millis_label: HWND::default(),
+            classical_random_checkbox: HWND::default(),
+            classical_random_input: HWND::default(),
+            classical_random_label: HWND::default(),
+            classical_options_title: HWND::default(),
             classical_button_label: HWND::default(),
             classical_button_combo: HWND::default(),
+            classical_click_type_label: HWND::default(),
+            classical_click_type_combo: HWND::default(),
+            classical_repeat_title: HWND::default(),
+            classical_repeat_stopped_radio: HWND::default(),
+            classical_repeat_count_radio: HWND::default(),
+            classical_repeat_count_input: HWND::default(),
+            classical_repeat_count_label: HWND::default(),
+            classical_location_title: HWND::default(),
+            classical_location_current_radio: HWND::default(),
+            classical_location_pick_radio: HWND::default(),
+            classical_pick_button: HWND::default(),
+            classical_pick_x_label: HWND::default(),
+            classical_pick_x_input: HWND::default(),
+            classical_pick_y_label: HWND::default(),
+            classical_pick_y_input: HWND::default(),
             classical_status_label: HWND::default(),
             classical_stats_label: HWND::default(),
             classical_start_button: HWND::default(),
             classical_stop_button: HWND::default(),
             classical_close_button: HWND::default(),
             classical_always_on_top_checkbox: HWND::default(),
-            classical_delay_ms: DEFAULT_CLASSICAL_DELAY_MS,
-            classical_button: ClickButton::default(),
-            classical_worker: None,
+            is_picking_location: false,
+            pick_released: false,
             menu_status_title: HWND::default(),
             menu_summary_label: HWND::default(),
             menu_hotkey_label: HWND::default(),
@@ -224,10 +253,6 @@ impl AppState {
             slot_count_input: HWND::default(),
             thread_count_combo: HWND::default(),
             settings_open: false,
-            start_hotkey: DEFAULT_START_HOTKEY,
-            stop_hotkey: DEFAULT_STOP_HOTKEY,
-            close_hotkey: DEFAULT_CLOSE_HOTKEY,
-            hide_when_active: false,
             start_hotkey_input: HWND::default(),
             stop_hotkey_input: HWND::default(),
             close_hotkey_input: HWND::default(),
@@ -263,31 +288,24 @@ impl AppState {
             selected_slot: 0,
             preview_bitmap: OwnedGdiObject::default(),
             preview_source: None,
-            always_on_top: false,
-            click_delay_ms: default_click_delay_ms(),
-            match_threads: DEFAULT_MATCH_THREADS,
-            theme: Theme::default(),
             background_brush: OwnedGdiObject::default(),
             surface_brush: OwnedGdiObject::default(),
             font: OwnedGdiObject::default(),
             heading_font: OwnedGdiObject::default(),
             dpi_scale: 1.0,
-            preferences_path,
-            worker: None,
+            run: None,
+            config: crate::config::Config::default(),
+            config_path: crate::config::default_config_path(),
+            pending_messages: Default::default(),
         };
         state.load_preferences();
         state
     }
 
-    pub(crate) fn show_message(
-        &self,
-        text: &str,
-        icon: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
-    ) {
-        let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-        unsafe {
-            MessageBoxW(None, PCWSTR(text.as_ptr()), WINDOW_TITLE, MB_OK | icon);
-        }
+    pub(crate) fn show_message(&self, text: &str, icon: MESSAGEBOX_STYLE) {
+        self.pending_messages
+            .borrow_mut()
+            .push((text.to_owned(), icon));
     }
 
     pub(crate) fn refresh_slot_names(&self) {
@@ -298,7 +316,14 @@ impl AppState {
                 Some(WPARAM(0)),
                 Some(LPARAM(0)),
             );
-            for (index, path) in self.paths.iter().take(self.image_count).enumerate() {
+            for (index, path) in self
+                .config
+                .image
+                .image_paths
+                .iter()
+                .take(self.config.image.slot_count)
+                .enumerate()
+            {
                 let name = path
                     .as_ref()
                     .and_then(|path| path.file_name())
@@ -394,8 +419,8 @@ impl AppState {
         );
 
         self.update_menu_summary();
-        let start_str = vk_to_string(self.start_hotkey);
-        let stop_str = vk_to_string(self.stop_hotkey);
+        let start_str = vk_to_string(self.config.general.start_hotkey);
+        let stop_str = vk_to_string(self.config.general.stop_hotkey);
 
         if panel == ActivePanel::MainMenu {
             set_text(
@@ -403,10 +428,7 @@ impl AppState {
                 &format!("Tip: Open Classical or Images, then press {start_str} to start."),
             );
         } else if panel == ActivePanel::Classical {
-            let classical_running = self
-                .classical_worker
-                .as_ref()
-                .is_some_and(|w| w.is_running());
+            let classical_running = self.classical_running();
             if !classical_running {
                 set_text(
                     self.classical_status_label,
@@ -414,12 +436,11 @@ impl AppState {
                 );
             }
         } else if panel == ActivePanel::Clicker {
-            let images_running = self
-                .worker
-                .as_ref()
-                .is_some_and(|w| w.running.load(Ordering::Acquire));
+            let images_running = self.image_running();
             if !images_running {
-                let has_images = self.paths[..self.image_count].iter().any(|p| p.is_some());
+                let has_images = self.config.image.image_paths[..self.config.image.slot_count]
+                    .iter()
+                    .any(|p| p.is_some());
                 if has_images {
                     set_text(
                         self.status_label,
@@ -449,112 +470,191 @@ impl AppState {
         if self.menu_summary_label.0.is_null() {
             return;
         }
-        let loaded_targets = self.paths[..self.image_count]
+        let loaded_targets = self.config.image.image_paths[..self.config.image.slot_count]
             .iter()
             .filter(|p| p.is_some())
             .count();
-        let is_image_running = self
-            .worker
-            .as_ref()
-            .is_some_and(|w| w.running.load(Ordering::Acquire));
-        let is_classical_running = self
-            .classical_worker
-            .as_ref()
-            .is_some_and(|w| w.running.load(Ordering::Acquire));
-        let summary = if is_classical_running {
-            if let Some(worker) = &self.classical_worker {
-                let clicks = worker.clicks.load(Ordering::Relaxed);
-                let cps = worker.cps.load(Ordering::Relaxed);
-                format!(
-                    "Classical: RUNNING • {clicks} clicks • {cps} CPS • {}",
-                    self.classical_button.name()
-                )
-            } else {
-                "Classical: RUNNING".to_owned()
-            }
-        } else if is_image_running {
-            if let Some(worker) = &self.worker {
-                let clicks = worker.clicks.load(Ordering::Relaxed);
-                let scan_ms = worker.scan_duration_us.load(Ordering::Relaxed) as f64 / 1_000.0;
-                format!("Images: RUNNING • {clicks} clicks • Scan: {scan_ms:.2} ms")
-            } else {
-                "Images: RUNNING".to_owned()
-            }
+        let is_image_running = self.image_running();
+        let is_classical_running = self.classical_running();
+        let stats = self.run.as_ref().map(|run| &run.handle);
+        let summary = if is_classical_running && let Some(run) = stats {
+            format!(
+                "Classical: RUNNING • {} clicks • {} CPS • {}",
+                run.clicks(),
+                run.cps(),
+                self.config.classic.button.name()
+            )
+        } else if is_image_running && let Some(run) = stats {
+            format!(
+                "Images: RUNNING • {} clicks • Scan: {:.2} ms",
+                run.clicks(),
+                run.scan_ms()
+            )
         } else {
-            let delay_str = if self.classical_delay_ms == 0 {
+            let delay_str = if self.config.classic.interval_ms() == 0 {
                 "uncapped".to_owned()
             } else {
-                format!("{}ms", self.classical_delay_ms)
+                format!("{}ms", self.config.classic.interval_ms())
             };
             format!(
                 "Classical: {} ({delay_str})  •  Images: {loaded_targets}/{count} ready",
-                self.classical_button.name(),
-                count = self.image_count,
+                self.config.classic.button.name(),
+                count = self.config.image.slot_count,
             )
         };
         set_text(self.menu_summary_label, &summary);
     }
 
-    pub(crate) fn set_classical_delay(&mut self, delay: u64) {
-        let delay = delay.min(10000);
-        self.classical_delay_ms = delay;
-        if let Some(worker) = &self.classical_worker {
-            worker.delay_ms.store(delay, Ordering::Relaxed);
-        }
-        set_text(self.classical_delay_input, &delay.to_string());
-        self.update_menu_summary();
-        self.save_preferences();
-    }
-
     pub(crate) fn set_classical_button(&mut self, button: ClickButton) {
-        self.classical_button = button;
-        if let Some(worker) = &self.classical_worker {
-            worker.button.store(button as u8, Ordering::Relaxed);
-        }
+        self.config.classic.button = button;
         self.update_menu_summary();
         self.save_preferences();
     }
 
     pub(crate) fn start_classical(&mut self, window: HWND) {
-        if let Some(worker) = &self.classical_worker
-            && worker.running.load(Ordering::Acquire)
-        {
+        if self.classical_running() {
             return;
         }
-
-        if let Some(worker) = self.worker.take() {
-            worker.stop.store(true, Ordering::Release);
+        let settings = self.config.classic.to_settings();
+        if self.begin_run(window, Box::new(ClassicJob::new(settings)), None) {
+            set_text(self.classical_status_label, "Running  |  Clicking...");
+            self.update_menu_summary();
         }
-
-        self.set_always_on_top(window, true);
-        if self.hide_when_active {
-            unsafe {
-                let _ = ShowWindow(window, SW_HIDE);
-            }
-        }
-        let worker = Arc::new(ClassicalWorkerState::new(
-            self.classical_delay_ms,
-            self.classical_button,
-        ));
-        self.classical_worker = Some(Arc::clone(&worker));
-        set_text(self.classical_status_label, "Running  |  Clicking...");
-        self.update_menu_summary();
-
-        let _ = thread::Builder::new()
-            .name("classical-clicker".to_owned())
-            .spawn(move || run_classical_clicker(worker));
     }
 
     pub(crate) fn stop_classical(&mut self, window: HWND) {
-        if let Some(worker) = self.classical_worker.take() {
-            worker.stop.store(true, Ordering::Release);
+        if self.classical_running()
+            && let Some(run) = &self.run
+        {
+            run.handle.request_stop();
+            set_text(self.classical_status_label, "Stopping...");
         }
-        let start_str = vk_to_string(self.start_hotkey);
-        set_text(
-            self.classical_status_label,
-            &format!("Stopped. Press {start_str} to start."),
-        );
         self.restore_window(window);
+        self.update_menu_summary();
+    }
+
+    pub(crate) fn image_running(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| run.handle.kind() == JobKind::Image && run.handle.is_running())
+    }
+
+    pub(crate) fn classical_running(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| run.handle.kind() == JobKind::Classic && run.handle.is_running())
+    }
+
+    /// Starts `job`, replacing (and stopping) any run in progress. The runner posts
+    /// `WM_RUN_FINISHED` to `window` when the job ends. Returns `false` if it could not start.
+    fn begin_run(
+        &mut self,
+        window: HWND,
+        job: Box<dyn Job>,
+        image_live: Option<Arc<ImageLiveSettings>>,
+    ) -> bool {
+        // Only one job may drive the mouse at a time.
+        if let Some(previous) = self.run.take() {
+            previous.handle.request_stop();
+            if previous.handle.kind() == JobKind::Image {
+                self.set_running_ui(window, false);
+            }
+            self.show_run_outcome(
+                previous.handle.kind(),
+                &previous.handle,
+                &StopReason::Requested,
+            );
+        }
+        let notify_window = window.0 as isize;
+        let spawned = crate::engine::spawn(job, move || unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(HWND(notify_window as *mut _)),
+                super::WM_RUN_FINISHED,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        });
+        match spawned {
+            Ok(handle) => {
+                self.run = Some(ActiveRun { handle, image_live });
+                self.apply_topmost(window, true);
+                if self.config.general.hide_when_active {
+                    unsafe {
+                        let _ = ShowWindow(window, SW_HIDE);
+                    }
+                }
+                true
+            }
+            Err(error) => {
+                self.show_message(&format!("Could not start: {error}"), MB_ICONERROR);
+                false
+            }
+        }
+    }
+
+    /// Called when the runner reports that a job ended (and as a fallback from the
+    /// status timer). Shows why it stopped and restores the window.
+    pub(crate) fn finish_run(&mut self, window: HWND) {
+        let Some(run) = self.run.take_if(|run| !run.handle.is_running()) else {
+            return;
+        };
+        let reason = run.handle.outcome().unwrap_or(StopReason::Requested);
+        self.restore_window(window);
+        if run.handle.kind() == JobKind::Image {
+            self.set_running_ui(window, false);
+        }
+        self.show_run_outcome(run.handle.kind(), &run.handle, &reason);
+        self.update_menu_summary();
+    }
+
+    fn show_run_outcome(&self, kind: JobKind, handle: &RunHandle, reason: &StopReason) {
+        let start_str = vk_to_string(self.config.general.start_hotkey);
+        let clicks = handle.clicks();
+        let headline = match reason {
+            StopReason::Requested => format!("Stopped. Press {start_str} to start."),
+            other => other.describe(),
+        };
+        match kind {
+            JobKind::Classic => {
+                set_text(self.classical_status_label, &headline);
+                set_text(
+                    self.classical_stats_label,
+                    &format!("Stopped | Clicks: {clicks}"),
+                );
+            }
+            JobKind::Image => set_text(
+                self.status_label,
+                &format!(
+                    "{headline} | {clicks} clicks | Scan: {:.2} ms",
+                    handle.scan_ms()
+                ),
+            ),
+        }
+    }
+
+    /// Refreshes the live statistics of the running job (status timer).
+    pub(crate) fn refresh_run_stats(&self) {
+        let Some(run) = &self.run else {
+            return;
+        };
+        let handle = &run.handle;
+        if !handle.is_running() {
+            return;
+        }
+        match handle.kind() {
+            JobKind::Classic => set_text(
+                self.classical_stats_label,
+                &format!("Clicks: {} | Speed: {} CPS", handle.clicks(), handle.cps()),
+            ),
+            JobKind::Image => set_text(
+                self.status_label,
+                &format!(
+                    "Clicks: {} | Scan: {:.2} ms",
+                    handle.clicks(),
+                    handle.scan_ms()
+                ),
+            ),
+        }
         self.update_menu_summary();
     }
 
@@ -585,15 +685,12 @@ impl AppState {
 
     pub(crate) fn refresh_preview(&mut self, window: HWND) -> Result<(), String> {
         self.refresh_slot_names();
-        let path = self.paths[self.selected_slot].clone();
+        let path = self.config.image.image_paths[self.selected_slot].clone();
         self.clear_preview_bitmap();
         let Some(path) = path else {
             set_text(self.image_name, "");
             self.preview_source = None;
-            let running = self
-                .worker
-                .as_ref()
-                .is_some_and(|worker| worker.running.load(Ordering::Acquire));
+            let running = self.image_running();
             unsafe {
                 let _ = ShowWindow(
                     self.empty_preview,
@@ -616,11 +713,7 @@ impl AppState {
             .unwrap_or_else(|| path.display().to_string());
         set_text(self.image_name, &title);
 
-        if self
-            .worker
-            .as_ref()
-            .is_some_and(|worker| worker.running.load(Ordering::Acquire))
-        {
+        if self.image_running() {
             self.preview_source = None;
             return Ok(());
         }
@@ -714,7 +807,7 @@ impl AppState {
     }
 
     pub(crate) fn select_slot(&mut self, window: HWND, slot: usize) {
-        if slot >= self.image_count {
+        if slot >= self.config.image.slot_count {
             self.show_message("Select a valid image slot.", MB_ICONWARNING);
             return;
         }
@@ -724,94 +817,20 @@ impl AppState {
         }
     }
 
-    pub(crate) fn choose_image(&mut self, window: HWND, slot: usize) {
-        if slot >= self.image_count {
+    /// Stores the image chosen for `slot` (the file dialog runs in the window procedure,
+    /// outside any `AppState` borrow; see `dialogs`).
+    pub(crate) fn set_image_path(&mut self, window: HWND, slot: usize, path: PathBuf) {
+        if slot >= self.config.image.slot_count {
             self.show_message("Select a valid image slot.", MB_ICONWARNING);
             return;
         }
-        let mut file_buffer = [0u16; 32_768];
-        const FILTER: &[u16] = &[
-            b'I' as u16,
-            b'm' as u16,
-            b'a' as u16,
-            b'g' as u16,
-            b'e' as u16,
-            b' ' as u16,
-            b'f' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'p' as u16,
-            b'n' as u16,
-            b'g' as u16,
-            b';' as u16,
-            b'*' as u16,
-            b'.' as u16,
-            b'j' as u16,
-            b'p' as u16,
-            b'g' as u16,
-            b';' as u16,
-            b'*' as u16,
-            b'.' as u16,
-            b'j' as u16,
-            b'p' as u16,
-            b'e' as u16,
-            b'g' as u16,
-            b';' as u16,
-            b'*' as u16,
-            b'.' as u16,
-            b'b' as u16,
-            b'm' as u16,
-            b'p' as u16,
-            0,
-            b'A' as u16,
-            b'l' as u16,
-            b'l' as u16,
-            b' ' as u16,
-            b'f' as u16,
-            b'i' as u16,
-            b'l' as u16,
-            b'e' as u16,
-            b's' as u16,
-            0,
-            b'*' as u16,
-            b'.' as u16,
-            b'*' as u16,
-            0,
-            0,
-        ];
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: window,
-            lpstrFilter: PCWSTR(FILTER.as_ptr()),
-            lpstrFile: windows::core::PWSTR(file_buffer.as_mut_ptr()),
-            nMaxFile: file_buffer.len() as u32,
-            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
-            ..Default::default()
-        };
-        let selected = unsafe { GetOpenFileNameW(&mut dialog).as_bool() };
-        if !selected {
-            return;
-        }
-        let end = file_buffer
-            .iter()
-            .position(|character| *character == 0)
-            .unwrap_or(file_buffer.len());
-        let path = PathBuf::from(OsString::from_wide(&file_buffer[..end]));
-        self.paths[slot] = Some(path);
+        self.config.image.image_paths[slot] = Some(path);
         self.refresh_slot_names();
         self.update_menu_summary();
-        let images_running = self
-            .worker
-            .as_ref()
-            .is_some_and(|w| w.running.load(Ordering::Acquire));
+        let images_running = self.image_running();
         if !images_running {
-            let start_str = vk_to_string(self.start_hotkey);
-            let stop_str = vk_to_string(self.stop_hotkey);
+            let start_str = vk_to_string(self.config.general.start_hotkey);
+            let stop_str = vk_to_string(self.config.general.stop_hotkey);
             set_text(
                 self.status_label,
                 &format!("Ready  |  Press {start_str} to start, {stop_str} to stop."),
@@ -824,17 +843,16 @@ impl AppState {
     }
 
     pub(crate) fn clear_selected_image(&mut self, window: HWND) {
-        self.paths[self.selected_slot] = None;
+        self.config.image.image_paths[self.selected_slot] = None;
         self.refresh_slot_names();
         self.update_menu_summary();
-        let images_running = self
-            .worker
-            .as_ref()
-            .is_some_and(|w| w.running.load(Ordering::Acquire));
+        let images_running = self.image_running();
         if !images_running {
-            let start_str = vk_to_string(self.start_hotkey);
-            let stop_str = vk_to_string(self.stop_hotkey);
-            let has_images = self.paths[..self.image_count].iter().any(|p| p.is_some());
+            let start_str = vk_to_string(self.config.general.start_hotkey);
+            let stop_str = vk_to_string(self.config.general.stop_hotkey);
+            let has_images = self.config.image.image_paths[..self.config.image.slot_count]
+                .iter()
+                .any(|p| p.is_some());
             if has_images {
                 set_text(
                     self.status_label,
@@ -855,15 +873,16 @@ impl AppState {
 
     /// Loads selected targets and launches the detection worker without blocking the UI thread.
     pub(crate) fn start(&mut self, window: HWND) {
-        if let Some(worker) = &self.worker
-            && worker.running.load(Ordering::Acquire)
-        {
-            self.set_always_on_top(window, true);
+        if self.image_running() {
+            self.apply_topmost(window, true);
             return;
         }
 
         let mut paths = Vec::new();
-        for path in self.paths[..self.image_count].iter().flatten() {
+        for path in self.config.image.image_paths[..self.config.image.slot_count]
+            .iter()
+            .flatten()
+        {
             if !paths.contains(path) {
                 paths.push(path.clone());
             }
@@ -903,44 +922,48 @@ impl AppState {
             templates.push(template);
         }
 
-        self.set_always_on_top(window, true);
-        if self.hide_when_active {
-            unsafe {
-                let _ = ShowWindow(window, SW_HIDE);
-            }
-        }
-        let worker = Arc::new(WorkerState {
-            stop: AtomicBool::new(false),
-            running: AtomicBool::new(true),
-            clicks: AtomicU64::new(0),
-            click_delay_ms: AtomicU64::new(self.click_delay_ms),
-            match_threads: AtomicUsize::new(self.match_threads),
-            scan_duration_us: AtomicU64::new(0),
-            error: Mutex::new(None),
-        });
-        self.worker = Some(Arc::clone(&worker));
-        set_text(self.status_label, "Running | Scan: waiting");
-        self.update_menu_summary();
-
-        let spawn_result = thread::Builder::new()
-            .name("rusty-clicker".to_owned())
-            .spawn(move || run_clicker(templates, worker));
-        if let Err(error) = spawn_result {
-            if let Some(worker) = self.worker.take() {
-                worker.running.store(false, Ordering::Release);
-            }
-            self.show_message(
-                &format!("Could not start image detection: {error}"),
-                MB_ICONERROR,
-            );
-            set_text(self.status_label, "Stopped.");
-            self.update_menu_summary();
-        } else {
+        let live = Arc::new(ImageLiveSettings::new(
+            self.config.image.click_delay_ms,
+            self.config.image.match_threads,
+        ));
+        let job = ImageJob {
+            templates,
+            confidence: MATCH_CONFIDENCE,
+            button: ClickButton::Left,
+            live: Arc::clone(&live),
+        };
+        if self.begin_run(window, Box::new(job), Some(live)) {
+            set_text(self.status_label, "Running | Scan: waiting");
             self.set_running_ui(window, true);
         }
     }
 
+    /// Puts the window above (or back among) other windows without touching the saved
+    /// "Always on top" preference. Used while a clicker runs.
+    pub(crate) fn apply_topmost(&self, window: HWND, topmost: bool) {
+        if window.0.is_null() {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                window,
+                Some(if topmost {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                }),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     pub(crate) fn restore_window(&self, window: HWND) {
+        // A run temporarily forces the window on top; go back to the user's choice.
+        self.apply_topmost(window, self.config.general.always_on_top);
         if !window.0.is_null() {
             unsafe {
                 let _ = ShowWindow(window, SW_SHOW);
@@ -950,11 +973,11 @@ impl AppState {
     }
 
     pub(crate) fn stop(&mut self, window: HWND) {
-        let start_str = vk_to_string(self.start_hotkey);
-        if let Some(worker) = &self.worker
-            && worker.running.load(Ordering::Acquire)
+        let start_str = vk_to_string(self.config.general.start_hotkey);
+        if self.image_running()
+            && let Some(run) = &self.run
         {
-            worker.stop.store(true, Ordering::Release);
+            run.handle.request_stop();
             set_text(self.status_label, "Stopping...");
         } else {
             set_text(
@@ -968,7 +991,7 @@ impl AppState {
     }
 
     pub(crate) fn set_hide_when_active(&mut self, enabled: bool) {
-        self.hide_when_active = enabled;
+        self.config.general.hide_when_active = enabled;
         if !self.hide_when_active_checkbox.0.is_null() {
             unsafe {
                 let _ = SendMessageW(
@@ -983,9 +1006,9 @@ impl AppState {
     }
 
     pub(crate) fn update_hotkey_labels(&mut self) {
-        let start_str = vk_to_string(self.start_hotkey);
-        let stop_str = vk_to_string(self.stop_hotkey);
-        let close_str = vk_to_string(self.close_hotkey);
+        let start_str = vk_to_string(self.config.general.start_hotkey);
+        let stop_str = vk_to_string(self.config.general.stop_hotkey);
+        let close_str = vk_to_string(self.config.general.close_hotkey);
 
         set_text(self.start_button, &format!("{start_str} - Start"));
         set_text(self.stop_button, &format!("{stop_str} - Stop"));
@@ -1010,10 +1033,7 @@ impl AppState {
             &format!("Tip: Open Classical or Images, then press {start_str} to start."),
         );
 
-        let classical_running = self
-            .classical_worker
-            .as_ref()
-            .is_some_and(|w| w.is_running());
+        let classical_running = self.classical_running();
         if !classical_running {
             set_text(
                 self.classical_status_label,
@@ -1021,12 +1041,11 @@ impl AppState {
             );
         }
 
-        let images_running = self
-            .worker
-            .as_ref()
-            .is_some_and(|w| w.running.load(Ordering::Acquire));
+        let images_running = self.image_running();
         if !images_running {
-            let has_images = self.paths[..self.image_count].iter().any(|p| p.is_some());
+            let has_images = self.config.image.image_paths[..self.config.image.slot_count]
+                .iter()
+                .any(|p| p.is_some());
             if has_images {
                 set_text(
                     self.status_label,
@@ -1054,9 +1073,9 @@ impl AppState {
             )
         };
         match id {
-            1 => self.start_hotkey = vk,
-            2 => self.stop_hotkey = vk,
-            3 => self.close_hotkey = vk,
+            1 => self.config.general.start_hotkey = vk,
+            2 => self.config.general.stop_hotkey = vk,
+            3 => self.config.general.close_hotkey = vk,
             _ => {}
         }
         self.update_hotkey_labels();
@@ -1073,7 +1092,7 @@ impl AppState {
     }
 
     pub(crate) fn set_always_on_top(&mut self, window: HWND, enabled: bool) {
-        self.always_on_top = enabled;
+        self.config.general.always_on_top = enabled;
         unsafe {
             let _ = SetWindowPos(
                 window,
