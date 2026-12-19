@@ -14,6 +14,7 @@
 
 ### Changed
 
+- **Faster Image Matching**: A built-in matcher replaces `corrmatch`. Scans where the image is not on screen no longer take seconds (4K, 40 px template: ~3.5 s -> ~60 ms; 256 px: ~8 s -> ~65 ms), present targets are found faster too, and recall is unchanged.
 - **One Engine Runner**: Both clickers now run as jobs on a shared engine (`src/engine/`) with one stop/fail-safe/statistics path and mockable mouse and screen, replacing the two separate worker loops. Only one clicker runs at a time; starting one stops the other.
 - **Versioned Configuration**: All settings live in one sectioned, versioned `Config` (`src/config.rs`: `general`, `classic`, `image`) that the GUI edits directly. Existing preference files are migrated automatically on first launch; the file is now written atomically.
 

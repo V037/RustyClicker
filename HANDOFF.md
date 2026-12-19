@@ -55,9 +55,9 @@ RustyClicker is a lightweight Windows desktop autoclicker suite written in Rust.
 - `src/tests/`:
   - `algorithms_tests.rs`: matching, grayscale conversion, DPI scaling, hotkey formatting, preference migration, and scan benchmarks.
 - `src/logic/tests.rs`: program format compatibility, validation, editor operations, and program execution against the fake mouse/screen.
-- Total 65 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
-- Matching uses `corrmatch` 0.2.5 with `rayon` and `simd` features (ZNCC coarse-to-fine).
-- Pyramid depth follows template size (`pyramid_levels`), and when the first pass has no hit scoring >= 0.99, `find_match_detailed` retries with one-pixel-shifted template variants to recover targets misaligned with the pyramid grid. The same engine is published standalone as FerrisEye (<https://github.com/V037/FerrisEye>).
+- Total 67 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
+- Matching is a built-in coarse-to-fine ZNCC matcher (`src/matching/template.rs`, SSE2 kernels, Rayon): the screen pyramid is built once per scan, the coarsest level is searched exhaustively with the template and a copy shifted by half a pyramid block (targets misaligned with the pyramid grid score lower), and up to 1024 coarse peaks are refined level by level to an exact full-resolution score.
+- Pyramid depth follows template size (`pyramid_levels`). Present and absent targets cost the same; `corrmatch` was dropped because its coarse pass kept only 3 raw peaks, which forced slow multi-second retries when the target was absent. The same engine is published standalone as FerrisEye (<https://github.com/V037/FerrisEye>).
 - Matching thread choices are **1, 2, 4, and 8**, with **2** as the default.
 - Click interval accepts integer values from **1 to 10,000 ms**, default **100 ms**.
 - Classical clicker interval is hours + minutes + seconds + milliseconds (0 = uncapped, max 24 h), default **100 ms**, button choice Left/Right/Middle.
