@@ -1,13 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [1.4.0] - 2026-12-19 (Stable)
 
 ### Added
 
 - **Logic Builder Runs Programs**: Programs built in the Logic panel can now be run (`Run` button or the start hotkey on that panel) and stopped like the other clickers, with the same fail-safe, live status ("Looking for slot 2 | 3 clicks | Scan: 40 ms") and outcome messages.
 - **New Logic Steps and Tools**: `Wait` steps, a timeout for Click Image ("give up after"), real image conditions for If ("slot N is visible", with confidence), separate editable Then/Else branches, and ▲/▼ to reorder steps. Programs are checked before running (missing images, endless loops that would spin).
 - **Logic Autosave**: The program is saved with the other settings after every edit and restored on launch.
-
 - **Python Extension (`rusty_clicker`)**: Native PyO3 module exposing template matching, DXGI/GDI screen capture, Windows OCR and mouse clicks to Python (see `PYTHON_API.md`, build with `build_python.ps1`).
 - **Corner Fail-Safe on Every Monitor**: Moving the mouse into any corner of the monitor it is on stops a running clicker (previously only the primary monitor's top-left corner, and only for the image clicker).
 - **Run Outcome Messages**: When a clicker stops on its own (click limit reached, fail-safe, or an error such as a failed capture), the reason is shown instead of the clicker silently stopping.
@@ -22,7 +21,7 @@
 
 - **Black Screen Captures**: DXGI capture could return all-black frames when the first duplicated frame only carried a mouse-pointer update, or when the process was not DPI aware on a scaled display (the staging texture was sized from the scaled monitor rectangle). Frames are now sized from the real desktop texture, pointer-only frames are skipped, and capture makes the process per-monitor DPI aware.
 - **Stale Buffers When Mixing Capture Formats**: A BGRA capture after a grayscale one (or vice versa) on an unchanged screen could return an empty or outdated buffer. Captures now always re-read the last real frame.
-- **Missed Image Targets**: Image matching always used a 4-level pyramid, shrinking small templates to a few pixels, and targets at odd pixel positions could be lost in the coarse pass. Pyramid depth now follows template size, and when there is no near-perfect hit the search retries with one-pixel-shifted templates (93–98 % of exact screen crops found in testing, previously 65–96 %).
+- **Missed Image Targets**: Image matching always used a 4-level pyramid, shrinking small templates to a few pixels, and targets at odd pixel positions could be lost in the coarse pass. Pyramid depth now follows template size, and the coarse pass also searches a copy of the template shifted by half a pyramid block, so misaligned targets are found (99–100 % of exact screen crops found on a 4K screen in testing).
 - **Desktop Handle Leak**: Every capture opened a new input-desktop handle that could not be closed; the thread is now attached once.
 - **OCR Busy-Wait**: OCR blocked on the async result instead of polling every millisecond.
 - **Debug Output**: Removed a leftover `[GDI DEBUG]` console print from GDI capture.
