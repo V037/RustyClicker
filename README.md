@@ -67,10 +67,10 @@ actual interval depends on capture and matching time and may be longer.
 ## Matching and performance
 
 The matcher uses grayscale ZNCC with a confidence threshold of `0.90`. Template
-data is prepared when an image is loaded. Screen matching uses
-[`corrmatch`](https://crates.io/crates/corrmatch) with its SIMD and Rayon
-features enabled. The Rayon pool can be configured to use 1, 2, 4, or 8
-threads, with two threads by default. Matching uses a coarse-to-fine image
+data is prepared when an image is loaded. Screen matching uses a built-in
+SSE2 ZNCC matcher running on a Rayon pool that can be configured to use 1, 2,
+4, or 8 threads, with two threads by default. A scan costs about the same
+whether or not the target is on screen (roughly 50-150 ms on a 4K screen). Matching uses a coarse-to-fine image
 pyramid, so its selected location is not guaranteed to be the first row-major
 match when a target appears more than once.
 
