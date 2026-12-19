@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **New Interface**: The whole window was redesigned. A sidebar (Clicker, Images, Logic, Settings) replaces the home screen and Back buttons; settings sit on rounded cards; choices are segmented buttons and switches instead of drop-down lists, check boxes and radio buttons; every clicker panel has live statistics tiles (clicks, speed or scan time, running time) and one large Start/Stop button showing its hotkey. The header shows a status badge (Ready, Running, Stopping, No images) and the latest message, plus pin (always on top), minimize and close buttons. Drawing is double-buffered with anti-aliased shapes, so resizing no longer flickers.
+- **Images Panel**: Target images are shown as a grid of thumbnails with their slot numbers. Click a tile to choose or replace its image, hover it to remove the image, and use the "+" tile to add a slot (the slot-count setting is gone). The click interval and matching threads moved here from Settings.
+- **Logic Panel**: Property fields apply when you leave them (no Apply button), the toolbar uses icons, the tree has roomier rows and a dark scrollbar in dark themes, and long step names no longer add a horizontal scrollbar.
+- **Settings**: Theme swatches with previews (Light, Dark, Ocean, Forest, Violet), hotkey boxes, and switches for "Always on top" and "Hide while running".
+- **Window**: Larger default size (720 x 500, minimum 640 x 480), opens centered, rounded corners and a theme-colored border on Windows 11, and modern Windows common controls (application manifest).
+
 ## [1.4.0] - 2026-12-19 (Stable)
 
 ### Added

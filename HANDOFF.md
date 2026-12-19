@@ -40,22 +40,25 @@ RustyClicker is a lightweight Windows desktop autoclicker suite written in Rust.
   - `model.rs`: `Program`/`Node` (`Sequence`, `Repeat` (shown as "Loop"), `IfElse`, `ClickImage` with timeout, `Wait`) and typed `Condition` (`ImageVisible`). Success/failure semantics are documented at the top of the file. Reads files from the previous Logic Builder (free-text conditions become `ImageVisible` on the first number found). `validate` rejects missing image slots and endless loops that never pause.
   - `editor.rs`: flat, tree-control-shaped editable view (stable ids, pre-order). An `If` always has "Then"/"Else" branch items; root and branches cannot be deleted; insert follows the selection; `move_item` swaps sibling subtrees.
   - `executor.rs`: `LogicJob`, runs a program on the engine (stop, fail-safe, stats, errors for free).
-  - New node types: add a variant in `model.rs` (label, normalize, validation), its execution in `executor.rs`, and its property fields in `gui/logic_gui.rs::show_logic_props`/`apply_node_property_edits`.
+  - New node types: add a variant in `model.rs` (label, normalize, validation), its execution in `executor.rs`, and its property fields in `gui/logic_gui.rs::step_info`/`commit_logic_props`.
 - `src/gui/`:
-  - `mod.rs`: common controls initialization, window creation, and control IDs.
-  - `controls.rs`: Win32 control creation (`create_control`) for header, main menu dashboard, classical clicker, image clicker, settings panel, and logic tree panel. Subclasses hotkey edit controls with `hotkey_input_proc` for single-keypress rebinding.
-  - `drawing.rs`: custom button owner-drawing (`draw_button`), empty image preview border, and vector 8-tooth mechanical gear rendering (`draw_gear`).
-  - `layout.rs`: dynamic DPI-aware control positioning and font sizing for header, main menu cards, classical clicker view, image clicker view, settings view, and logic builder.
-  - `preferences.rs`: GUI glue for `crate::config` (load with startup warnings, save with error reporting), color helpers, and virtual key translation (`vk_to_string`).
+  - Design: almost everything is painted by the app; only text fields (`EDIT`) and the Logic tree (`SysTreeView32`) are native controls. A view function per panel runs twice: without a canvas to place the native controls (`views::layout`), and with one to draw (`views::paint`). Both passes record the clickable areas (`Hit`), so what is drawn and what is clickable cannot drift apart.
+  - `mod.rs`: window class and creation, sizes, native control IDs, `scale`.
+  - `theme.rs`: the five palettes (`Theme::palette`), `mix`.
+  - `paint.rs`: `Canvas` (double-buffered; GDI+ anti-aliased rounded rectangles and circles, GDI ClearType text), `Fonts` (Segoe UI, Segoe Fluent Icons or MDL2 Assets), `Rect` layout helpers, icon code points.
+  - `ui.rs`: immediate-mode widgets on top of `Canvas` (cards, buttons, icon buttons, segmented controls, switches, text-field frames, stat tiles, status badge) and the `Action` enum of everything clickable.
+  - `views.rs`: sidebar, header and the four panels (Clicker = `ActivePanel::Classical`, Images = `ActivePanel::Clicker`, Logic, Settings); layout constants at the top.
+  - `wndproc.rs`: message routing; mouse hover/press/click on painted widgets (`hit_at`, `perform`; actions that open file dialogs run before `AppState` is borrowed), empty areas drag the window (`WM_NCHITTEST`), field commits on `EN_KILLFOCUS`, hotkeys, timers, DPI changes, `WM_PRINTCLIENT` (window capture).
+  - `controls.rs`: creates the native controls; Enter/Esc in a field commits it; hotkey boxes capture one key press.
+  - `state.rs`: `AppState` (native control handles, fonts, hits/hover, runs and their statistics, per-job status messages, thumbnails cache), `set_panel`, run start/stop/finish, settings setters, image slots.
+  - `logic_gui.rs`: Logic Builder glue: tree population, `step_info` (title, description, fields per step), add/move/delete, property commit (updates tree labels in place), run, JSON export/import. The program is kept in `Config.logic` and saved after every edit.
+  - `preferences.rs`: GUI glue for `crate::config` (load with startup warnings, save with error reporting), `rgb`, `vk_to_string`.
   - `dialogs.rs`: open/save file dialogs. Run them before borrowing `AppState` (they pump messages); `AppState::show_message` queues message boxes shown after the handler returns.
-  - `settings.rs`: settings panel with themes, interactive hotkey fields, always-on-top, and hide-when-active.
-  - `logic_gui.rs`: the Logic Builder panel (Win32 view only): `SysTreeView32` with `+ Click`, `+ Loop`, `+ If`, `+ Wait`, `Delete`, ▲/▼; up to four property fields per step with `Apply`; Export/Import JSON; `Run`/`Stop` (also the start hotkey on this panel). The program is kept in `Config.logic` and saved after every edit. Images come from the shared image slots.
-  - `state.rs`: centralized `AppState` struct managing all handles and unified panel navigation via `ActivePanel` (`MainMenu`, `Classical`, `Clicker`, `Logic`, `Settings`), `set_panel`, dynamic status/tip label updating (`update_hotkey_labels`), and window restore logic.
-  - `wndproc.rs`: message routing, context-sensitive start hotkey routing, global stop/close execution, window dragging, `WM_CTLCOLORSTATIC` theming, and worker timer updates.
+  - Adding a setting to the UI: add the field in `config.rs`, an `Action` variant in `ui.rs` (or a native field ID in `mod.rs`), draw it in the panel's view function, and handle it in `wndproc::perform` (or `commit_field`).
 - `src/tests/`:
   - `algorithms_tests.rs`: matching, grayscale conversion, DPI scaling, hotkey formatting, preference migration, and scan benchmarks.
 - `src/logic/tests.rs`: program format compatibility, validation, editor operations, and program execution against the fake mouse/screen.
-- Total 67 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
+- Total 70 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
 - Matching is a built-in coarse-to-fine ZNCC matcher (`src/matching/template.rs`, SSE2 kernels, Rayon): the screen pyramid is built once per scan, the coarsest level is searched exhaustively with the template and a copy shifted by half a pyramid block (targets misaligned with the pyramid grid score lower), and up to 1024 coarse peaks are refined level by level to an exact full-resolution score.
 - Pyramid depth follows template size (`pyramid_levels`). Present and absent targets cost the same; `corrmatch` was dropped because its coarse pass kept only 3 raw peaks, which forced slow multi-second retries when the target was absent. The same engine is published standalone as FerrisEye (<https://github.com/V037/FerrisEye>).
 - Matching thread choices are **1, 2, 4, and 8**, with **2** as the default.

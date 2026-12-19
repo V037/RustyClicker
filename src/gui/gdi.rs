@@ -35,10 +35,6 @@ impl<T: GdiHandle> OwnedGdiObject<T> {
     pub(crate) fn get(&self) -> T {
         self.handle
     }
-
-    pub(crate) fn is_null(&self) -> bool {
-        self.handle.is_null()
-    }
 }
 
 impl<T: GdiHandle> Default for OwnedGdiObject<T> {
