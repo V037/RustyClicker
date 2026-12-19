@@ -397,11 +397,8 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     } else {
                         state.set_panel(window, ActivePanel::Logic);
                     }
-                } else if (super::logic_gui::ID_LOGIC_ADD_CLICK_BTN
-                    ..=super::logic_gui::ID_LOGIC_LOAD_BTN)
-                    .contains(&id)
-                {
-                    state.handle_logic_command(id);
+                } else if super::logic_gui::is_logic_command(id) {
+                    state.handle_logic_command(window, id);
                 } else if id == ID_ALWAYS_ON_TOP {
                     let checked = SendMessageW(
                         state.always_on_top_checkbox,
@@ -654,7 +651,8 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     1 => match state.active_panel {
                         ActivePanel::Clicker => state.start(window),
                         ActivePanel::Classical => state.start_classical(window),
-                        ActivePanel::MainMenu | ActivePanel::Logic | ActivePanel::Settings => {}
+                        ActivePanel::Logic => state.start_logic(window),
+                        ActivePanel::MainMenu | ActivePanel::Settings => {}
                     },
                     2 => state.stop(window),
                     3 => {
@@ -670,7 +668,8 @@ unsafe fn handle_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     match state.active_panel {
                         ActivePanel::Clicker => state.start(window),
                         ActivePanel::Classical => state.start_classical(window),
-                        ActivePanel::MainMenu | ActivePanel::Logic | ActivePanel::Settings => {}
+                        ActivePanel::Logic => state.start_logic(window),
+                        ActivePanel::MainMenu | ActivePanel::Settings => {}
                     }
                 } else if key == state.config.general.stop_hotkey {
                     state.stop(window);

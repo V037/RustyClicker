@@ -259,6 +259,7 @@ impl AppState {
                 std::mem::size_of_val(&dark_titlebar) as u32,
             );
         }
+        self.apply_logic_theme();
         self.save_preferences();
     }
 }

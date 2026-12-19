@@ -34,7 +34,13 @@ RustyClicker is a lightweight Windows desktop autoclicker suite written in Rust.
   - `runner.rs`: `Job` trait, `JobContext` (stop flag, per-monitor corner fail-safe via `checkpoint`, click/scan statistics), `RunHandle` (shared run state, stop request, `StopReason` outcome), `spawn`/`run_blocking`.
   - `jobs.rs`: `ClassicJob` (interval/random offset/repeat limit/pick location) and `ImageJob` (template scan and click, live-tunable click delay and threads).
   - `io.rs`: `Mouse` and `Screen` traits with the real Win32 implementations; tests use fakes (`tests.rs`).
-  - New automations (e.g. the Logic Builder executor) should be a `Job`; the GUI starts it with `AppState::begin_run` and gets `WM_RUN_FINISHED` when it ends.
+  - New automations should be a `Job`; the GUI starts it with `AppState::begin_run` and gets `WM_RUN_FINISHED` when it ends. Jobs can publish what they are doing with `JobContext::set_activity` (shown live in the UI).
+  - `fakes.rs` (tests only): `FakeMouse`/`FakeScreen` and helpers, shared by the engine and logic tests.
+- `src/logic/`: Logic Builder programs, independent of the GUI.
+  - `model.rs`: `Program`/`Node` (`Sequence`, `Repeat` (shown as "Loop"), `IfElse`, `ClickImage` with timeout, `Wait`) and typed `Condition` (`ImageVisible`). Success/failure semantics are documented at the top of the file. Reads files from the previous Logic Builder (free-text conditions become `ImageVisible` on the first number found). `validate` rejects missing image slots and endless loops that never pause.
+  - `editor.rs`: flat, tree-control-shaped editable view (stable ids, pre-order). An `If` always has "Then"/"Else" branch items; root and branches cannot be deleted; insert follows the selection; `move_item` swaps sibling subtrees.
+  - `executor.rs`: `LogicJob`, runs a program on the engine (stop, fail-safe, stats, errors for free).
+  - New node types: add a variant in `model.rs` (label, normalize, validation), its execution in `executor.rs`, and its property fields in `gui/logic_gui.rs::show_logic_props`/`apply_node_property_edits`.
 - `src/gui/`:
   - `mod.rs`: common controls initialization, window creation, and control IDs.
   - `controls.rs`: Win32 control creation (`create_control`) for header, main menu dashboard, classical clicker, image clicker, settings panel, and logic tree panel. Subclasses hotkey edit controls with `hotkey_input_proc` for single-keypress rebinding.
@@ -43,16 +49,13 @@ RustyClicker is a lightweight Windows desktop autoclicker suite written in Rust.
   - `preferences.rs`: GUI glue for `crate::config` (load with startup warnings, save with error reporting), color helpers, and virtual key translation (`vk_to_string`).
   - `dialogs.rs`: open/save file dialogs. Run them before borrowing `AppState` (they pump messages); `AppState::show_message` queues message boxes shown after the handler returns.
   - `settings.rs`: settings panel with themes, interactive hotkey fields, always-on-top, and hide-when-active.
-  - `logic_gui.rs`: **Behavior Tree Logic Builder panel**:
-    - Two-pane Win32 view: Left pane with `SysTreeView32` and action buttons (`+ Click`, `+ Repeat`, `+ If/Else`, `Delete`). Right pane with property inspector edit controls and `Apply Changes`.
-    - Nodes: `ClickImage`, `Repeat`, `IfElse`, `Sequence`.
-    - Serde integration: Export (`GetSaveFileNameW`) and Import (`GetOpenFileNameW`) of nested logic trees to/from `.json`.
+  - `logic_gui.rs`: the Logic Builder panel (Win32 view only): `SysTreeView32` with `+ Click`, `+ Loop`, `+ If`, `+ Wait`, `Delete`, ▲/▼; up to four property fields per step with `Apply`; Export/Import JSON; `Run`/`Stop` (also the start hotkey on this panel). The program is kept in `Config.logic` and saved after every edit. Images come from the shared image slots.
   - `state.rs`: centralized `AppState` struct managing all handles and unified panel navigation via `ActivePanel` (`MainMenu`, `Classical`, `Clicker`, `Logic`, `Settings`), `set_panel`, dynamic status/tip label updating (`update_hotkey_labels`), and window restore logic.
   - `wndproc.rs`: message routing, context-sensitive start hotkey routing, global stop/close execution, window dragging, `WM_CTLCOLORSTATIC` theming, and worker timer updates.
 - `src/tests/`:
   - `algorithms_tests.rs`: matching, grayscale conversion, DPI scaling, hotkey formatting, preference migration, and scan benchmarks.
-  - `logic_tests.rs`: behavior tree JSON serialization, hierarchy integrity, and node CRUD operations.
-- Total 52 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
+- `src/logic/tests.rs`: program format compatibility, validation, editor operations, and program execution against the fake mouse/screen.
+- Total 65 automated tests pass in release mode (some need an interactive desktop and an OCR language pack).
 - Matching uses `corrmatch` 0.2.5 with `rayon` and `simd` features (ZNCC coarse-to-fine).
 - Pyramid depth follows template size (`pyramid_levels`), and when the first pass has no hit scoring >= 0.99, `find_match_detailed` retries with one-pixel-shifted template variants to recover targets misaligned with the pyramid grid. The same engine is published standalone as FerrisEye (<https://github.com/V037/FerrisEye>).
 - Matching thread choices are **1, 2, 4, and 8**, with **2** as the default.

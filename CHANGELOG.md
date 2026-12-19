@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Logic Builder Runs Programs**: Programs built in the Logic panel can now be run (`Run` button or the start hotkey on that panel) and stopped like the other clickers, with the same fail-safe, live status ("Looking for slot 2 | 3 clicks | Scan: 40 ms") and outcome messages.
+- **New Logic Steps and Tools**: `Wait` steps, a timeout for Click Image ("give up after"), real image conditions for If ("slot N is visible", with confidence), separate editable Then/Else branches, and ▲/▼ to reorder steps. Programs are checked before running (missing images, endless loops that would spin).
+- **Logic Autosave**: The program is saved with the other settings after every edit and restored on launch.
+
 - **Python Extension (`rusty_clicker`)**: Native PyO3 module exposing template matching, DXGI/GDI screen capture, Windows OCR and mouse clicks to Python (see `PYTHON_API.md`, build with `build_python.ps1`).
 - **Corner Fail-Safe on Every Monitor**: Moving the mouse into any corner of the monitor it is on stops a running clicker (previously only the primary monitor's top-left corner, and only for the image clicker).
 - **Run Outcome Messages**: When a clicker stops on its own (click limit reached, fail-safe, or an error such as a failed capture), the reason is shown instead of the clicker silently stopping.
@@ -28,6 +32,9 @@
 - **Re-entrant Dialogs**: Message boxes and file dialogs ran while the window state was borrowed; a timer or hotkey arriving meanwhile could corrupt it. Messages are now queued and dialogs run outside the borrow.
 - **Lost Classic Interval**: Very old preference files that only stored `classical_delay_ms` reset the classic interval to the default; it is now migrated.
 - **Out-of-Range Settings**: Hand-edited or corrupted values (hotkeys, slot count, intervals) are clamped on load instead of being used as-is.
+- **Logic Builder Lost Else Branches**: Exporting a program moved every step of an Else branch into Then.
+- **Logic Builder Lost Steps**: Steps added while a Click step was selected became its children and disappeared on export; they are now added after it.
+- **Logic Builder Tree Colors**: The program tree ignored the theme and drew white label boxes on dark themes.
 
 ## [1.3.2] - 2026-10-18 (Stable)
 

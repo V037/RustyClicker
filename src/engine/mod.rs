@@ -13,4 +13,6 @@ pub use jobs::{ClassicJob, ClassicSettings, FastRng, ImageJob, ImageLiveSettings
 pub use runner::{Job, JobContext, JobKind, RunHandle, Step, StopReason, run_blocking, spawn};
 
 #[cfg(test)]
+pub(crate) mod fakes;
+#[cfg(test)]
 mod tests;
