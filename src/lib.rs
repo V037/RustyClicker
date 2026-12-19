@@ -4,6 +4,7 @@ pub mod core;
 pub mod engine;
 pub mod gui;
 pub mod input;
+pub mod logic;
 pub mod matching;
 pub mod ocr;
 

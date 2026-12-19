@@ -137,6 +137,12 @@ pub(crate) struct AppState {
     pub(crate) logic_add_repeat_btn: HWND,
     pub(crate) logic_add_ifelse_btn: HWND,
     pub(crate) logic_delete_btn: HWND,
+    pub(crate) logic_add_wait_btn: HWND,
+    pub(crate) logic_move_up_btn: HWND,
+    pub(crate) logic_move_down_btn: HWND,
+    pub(crate) logic_run_btn: HWND,
+    pub(crate) logic_prop4_label: HWND,
+    pub(crate) logic_prop4_edit: HWND,
     pub(crate) logic_props_title: HWND,
     pub(crate) logic_node_type_label: HWND,
     pub(crate) logic_prop1_label: HWND,
@@ -151,7 +157,7 @@ pub(crate) struct AppState {
     pub(crate) logic_status_label: HWND,
     pub(crate) logic_open: bool,
     pub(crate) logic_selected_node_id: Option<usize>,
-    pub(crate) logic_state: super::logic_gui::LogicState,
+    pub(crate) logic_editor: crate::logic::Editor,
     pub(crate) selected_slot: usize,
     pub(crate) preview_bitmap: OwnedGdiObject<HBITMAP>,
     pub(crate) preview_source: Option<image::DynamicImage>,
@@ -270,6 +276,12 @@ impl AppState {
             logic_add_repeat_btn: HWND::default(),
             logic_add_ifelse_btn: HWND::default(),
             logic_delete_btn: HWND::default(),
+            logic_add_wait_btn: HWND::default(),
+            logic_move_up_btn: HWND::default(),
+            logic_move_down_btn: HWND::default(),
+            logic_run_btn: HWND::default(),
+            logic_prop4_label: HWND::default(),
+            logic_prop4_edit: HWND::default(),
             logic_props_title: HWND::default(),
             logic_node_type_label: HWND::default(),
             logic_prop1_label: HWND::default(),
@@ -284,7 +296,7 @@ impl AppState {
             logic_status_label: HWND::default(),
             logic_open: false,
             logic_selected_node_id: None,
-            logic_state: super::logic_gui::LogicState::default(),
+            logic_editor: crate::logic::Editor::default(),
             selected_slot: 0,
             preview_bitmap: OwnedGdiObject::default(),
             preview_source: None,
@@ -299,6 +311,7 @@ impl AppState {
             pending_messages: Default::default(),
         };
         state.load_preferences();
+        state.logic_editor = crate::logic::Editor::from_program(&state.config.logic);
         state
     }
 
@@ -462,7 +475,16 @@ impl AppState {
                 self.show_message(&error, MB_ICONERROR);
             }
         } else if panel == ActivePanel::Logic {
-            super::logic_gui::populate_treeview(self.logic_tree_view, &self.logic_state);
+            super::logic_gui::populate_treeview(
+                self.logic_tree_view,
+                &self.logic_editor,
+                self.logic_selected_node_id,
+            );
+            // Only the fields the selected step uses.
+            self.show_logic_props(self.logic_selected_node_id);
+            if !self.logic_running() {
+                set_text(self.logic_status_label, &self.logic_ready_text());
+            }
         }
     }
 
@@ -483,6 +505,14 @@ impl AppState {
                 run.clicks(),
                 run.cps(),
                 self.config.classic.button.name()
+            )
+        } else if self.logic_running()
+            && let Some(run) = stats
+        {
+            format!(
+                "Logic: RUNNING • {} clicks • {}",
+                run.clicks(),
+                run.activity()
             )
         } else if is_image_running && let Some(run) = stats {
             format!(
@@ -547,7 +577,7 @@ impl AppState {
 
     /// Starts `job`, replacing (and stopping) any run in progress. The runner posts
     /// `WM_RUN_FINISHED` to `window` when the job ends. Returns `false` if it could not start.
-    fn begin_run(
+    pub(crate) fn begin_run(
         &mut self,
         window: HWND,
         job: Box<dyn Job>,
@@ -556,8 +586,10 @@ impl AppState {
         // Only one job may drive the mouse at a time.
         if let Some(previous) = self.run.take() {
             previous.handle.request_stop();
-            if previous.handle.kind() == JobKind::Image {
-                self.set_running_ui(window, false);
+            match previous.handle.kind() {
+                JobKind::Image => self.set_running_ui(window, false),
+                JobKind::Logic => self.logic_run_ended(),
+                JobKind::Classic => {}
             }
             self.show_run_outcome(
                 previous.handle.kind(),
@@ -600,8 +632,10 @@ impl AppState {
         };
         let reason = run.handle.outcome().unwrap_or(StopReason::Requested);
         self.restore_window(window);
-        if run.handle.kind() == JobKind::Image {
-            self.set_running_ui(window, false);
+        match run.handle.kind() {
+            JobKind::Image => self.set_running_ui(window, false),
+            JobKind::Logic => self.logic_run_ended(),
+            JobKind::Classic => {}
         }
         self.show_run_outcome(run.handle.kind(), &run.handle, &reason);
         self.update_menu_summary();
@@ -612,6 +646,12 @@ impl AppState {
         let clicks = handle.clicks();
         let headline = match reason {
             StopReason::Requested => format!("Stopped. Press {start_str} to start."),
+            StopReason::Completed if kind == JobKind::Classic => {
+                "Finished: click limit reached".to_owned()
+            }
+            StopReason::Completed if kind == JobKind::Logic => {
+                "Finished: program completed".to_owned()
+            }
             other => other.describe(),
         };
         match kind {
@@ -628,6 +668,10 @@ impl AppState {
                     "{headline} | {clicks} clicks | Scan: {:.2} ms",
                     handle.scan_ms()
                 ),
+            ),
+            JobKind::Logic => set_text(
+                self.logic_status_label,
+                &format!("{headline} | {clicks} clicks"),
             ),
         }
     }
@@ -650,6 +694,15 @@ impl AppState {
                 self.status_label,
                 &format!(
                     "Clicks: {} | Scan: {:.2} ms",
+                    handle.clicks(),
+                    handle.scan_ms()
+                ),
+            ),
+            JobKind::Logic => set_text(
+                self.logic_status_label,
+                &format!(
+                    "Running | {} | {} clicks | Scan: {:.0} ms",
+                    handle.activity(),
                     handle.clicks(),
                     handle.scan_ms()
                 ),
@@ -871,6 +924,19 @@ impl AppState {
         self.save_preferences();
     }
 
+    /// Loads and prepares one target image for matching.
+    pub(crate) fn load_template(&self, path: &std::path::Path) -> Result<PreparedTemplate, String> {
+        let image = ImageReader::open(path)
+            .and_then(|reader| reader.decode().map_err(std::io::Error::other))
+            .map_err(|error| format!("Could not load image {}: {error}", path.display()))?;
+        let template = PreparedTemplate::new(image.to_rgba8())
+            .map_err(|error| format!("Could not prepare image {}: {error}", path.display()))?;
+        if !template.is_valid() {
+            return Err(format!("Image {} is empty.", path.display()));
+        }
+        Ok(template)
+    }
+
     /// Loads selected targets and launches the detection worker without blocking the UI thread.
     pub(crate) fn start(&mut self, window: HWND) {
         if self.image_running() {
@@ -894,32 +960,13 @@ impl AppState {
 
         let mut templates = Vec::with_capacity(paths.len());
         for path in paths {
-            let template = match ImageReader::open(&path)
-                .and_then(|reader| reader.decode().map_err(std::io::Error::other))
-            {
-                Ok(image) => match PreparedTemplate::new(image.to_rgba8()) {
-                    Ok(template) => template,
-                    Err(error) => {
-                        self.show_message(
-                            &format!("Could not prepare image {}: {error}", path.display()),
-                            MB_ICONERROR,
-                        );
-                        return;
-                    }
-                },
+            match self.load_template(&path) {
+                Ok(template) => templates.push(template),
                 Err(error) => {
-                    self.show_message(
-                        &format!("Could not load image {}: {error}", path.display()),
-                        MB_ICONERROR,
-                    );
+                    self.show_message(&error, MB_ICONERROR);
                     return;
                 }
-            };
-            if !template.is_valid() {
-                self.show_message(&format!("Image {} is empty.", path.display()), MB_ICONERROR);
-                return;
             }
-            templates.push(template);
         }
 
         let live = Arc::new(ImageLiveSettings::new(
@@ -985,6 +1032,12 @@ impl AppState {
                 &format!("Stopped. Press {start_str} to start."),
             );
         }
+        if self.logic_running()
+            && let Some(run) = &self.run
+        {
+            run.handle.request_stop();
+            set_text(self.logic_status_label, "Stopping...");
+        }
         self.stop_classical(window);
         self.restore_window(window);
         self.update_menu_summary();
@@ -1039,6 +1092,10 @@ impl AppState {
                 self.classical_status_label,
                 &format!("Ready  |  Press {start_str} to start, {stop_str} to stop."),
             );
+        }
+
+        if !self.logic_running() {
+            set_text(self.logic_status_label, &self.logic_ready_text());
         }
 
         let images_running = self.image_running();

@@ -23,6 +23,8 @@ use std::{
 pub enum JobKind {
     Classic,
     Image,
+    /// A Logic Builder program.
+    Logic,
 }
 
 /// Why a run ended.
@@ -43,7 +45,7 @@ impl StopReason {
     pub fn describe(&self) -> String {
         match self {
             Self::Requested => "Stopped".to_owned(),
-            Self::Completed => "Finished: click limit reached".to_owned(),
+            Self::Completed => "Finished".to_owned(),
             Self::FailSafe => "Stopped by fail-safe (mouse moved to a screen corner)".to_owned(),
             Self::Error(error) => format!("Stopped by error: {error}"),
         }
@@ -72,6 +74,8 @@ pub struct RunHandle {
     clicks: AtomicU64,
     cps: AtomicU64,
     scan_us: AtomicU64,
+    /// What the job is doing right now, for display ("Click Image [Slot 2]").
+    activity: Mutex<String>,
     outcome: Mutex<Option<StopReason>>,
 }
 
@@ -84,6 +88,7 @@ impl RunHandle {
             clicks: AtomicU64::new(0),
             cps: AtomicU64::new(0),
             scan_us: AtomicU64::new(0),
+            activity: Mutex::new(String::new()),
             outcome: Mutex::new(None),
         }
     }
@@ -116,6 +121,14 @@ impl RunHandle {
     /// Duration of the last screen scan (capture + match), in milliseconds.
     pub fn scan_ms(&self) -> f64 {
         self.scan_us.load(Ordering::Relaxed) as f64 / 1_000.0
+    }
+
+    /// What the job reported it is doing (empty if it does not report).
+    pub fn activity(&self) -> String {
+        self.activity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Why the run ended, once it has.
@@ -229,6 +242,18 @@ impl<'a> JobContext<'a> {
         );
     }
 
+    /// Publishes what the job is doing, for the UI.
+    pub fn set_activity(&self, activity: &str) {
+        let mut current = self
+            .handle
+            .activity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *current != activity {
+            activity.clone_into(&mut current);
+        }
+    }
+
     /// The stop flag, for long operations that poll it themselves (matching).
     pub fn stop_flag(&self) -> &AtomicBool {
         &self.handle.stop
@@ -302,6 +327,7 @@ pub fn spawn(
     let name = match job.kind() {
         JobKind::Classic => "classic-clicker",
         JobKind::Image => "image-clicker",
+        JobKind::Logic => "logic-program",
     };
     thread::Builder::new()
         .name(name.to_owned())

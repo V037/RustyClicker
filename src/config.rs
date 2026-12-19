@@ -67,6 +67,8 @@ pub struct Config {
     pub general: GeneralConfig,
     pub classic: ClassicConfig,
     pub image: ImageConfig,
+    /// The Logic Builder program, saved after every edit.
+    pub logic: crate::logic::Program,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +120,7 @@ impl Default for Config {
             general: GeneralConfig::default(),
             classic: ClassicConfig::default(),
             image: ImageConfig::default(),
+            logic: crate::logic::Program::default(),
         }
     }
 }
@@ -232,6 +235,7 @@ impl Config {
     /// Brings every value into its valid range. Run after loading or editing by hand.
     pub fn normalize(&mut self) {
         self.version = CONFIG_VERSION;
+        self.logic.normalize();
         let image = &mut self.image;
         image.image_paths.resize(MAX_IMAGE_COUNT, None);
         image.slot_count = image.slot_count.clamp(1, MAX_IMAGE_COUNT);
@@ -467,6 +471,7 @@ impl LegacyPreferences {
                 close_hotkey: self.close_hotkey,
             },
             classic,
+            logic: crate::logic::Program::default(),
             image: ImageConfig {
                 image_paths: self
                     .image_paths

@@ -16,7 +16,7 @@ and an intelligent **Image Autoclicker** that watches the screen for image targe
 - Interactive hotkey remapping in Settings with single-keypress capture (defaults: F1 Start, F2 Stop, F3 Close).
 - Stealth mode ("Hide when active") to hide the application window while either autoclicker is running.
 - Configure between 1 and 99 image slots, and advance to the next configured target after a click.
-- Design complex automation routines using the built-in **Behavior Tree Logic Builder** (visual tree editor with JSON export/import).
+- Build and **run** automation programs in the **Logic Builder**: click images, wait, loop, and branch on whether an image is visible, with timeouts, reordering, autosave and JSON export/import.
 - Set the click interval to any integer from 1 to 10,000 ms (default: 100 ms).
 - Choose 1, 2, 4, or 8 Rayon threads for image matching (default: 2).
 - Use a compact, resizable window (down to 320x330) with five themes, an optional always-on-top
