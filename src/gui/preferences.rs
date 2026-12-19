@@ -52,13 +52,6 @@ pub(crate) const fn rgb(red: u8, green: u8, blue: u8) -> u32 {
     red as u32 | (green as u32) << 8 | (blue as u32) << 16
 }
 
-pub(crate) const fn darken(color: u32) -> u32 {
-    let red = (color & 0xff) * 3 / 4;
-    let green = ((color >> 8) & 0xff) * 3 / 4;
-    let blue = ((color >> 16) & 0xff) * 3 / 4;
-    red | green << 8 | blue << 16
-}
-
 impl AppState {
     /// Loads the configuration from disk (migrating old files) into `self.config`.
     pub(super) fn load_preferences(&mut self) {

@@ -445,14 +445,17 @@ fn match_thread_options_and_saved_values_are_validated() {
 fn ui_dimensions_scale_with_windows_dpi() {
     assert_eq!(scale(100, 1.0), 100);
     assert_eq!(scale(100, 1.5), 150);
-    assert_eq!(DEFAULT_WINDOW_WIDTH, 360);
-    assert_eq!(DEFAULT_WINDOW_HEIGHT, 440);
-    assert_eq!(MIN_WINDOW_WIDTH, 330);
-    assert_eq!(MIN_WINDOW_HEIGHT, 380);
-    assert_eq!(scale(DEFAULT_WINDOW_WIDTH, 1.0), 360);
-    assert_eq!(scale(DEFAULT_WINDOW_HEIGHT, 1.0), 440);
-    assert_eq!(scale(MIN_WINDOW_WIDTH, 1.0), 330);
-    assert_eq!(scale(MIN_WINDOW_HEIGHT, 1.0), 380);
+    assert_eq!(scale(0, 2.0), 1, "never collapses to zero");
+    assert_eq!(
+        scale(DEFAULT_WINDOW_WIDTH, 1.5),
+        DEFAULT_WINDOW_WIDTH * 3 / 2
+    );
+    // The panels are laid out for at least this much room.
+    const {
+        assert!(MIN_WINDOW_WIDTH >= 640 && MIN_WINDOW_HEIGHT >= 480);
+        assert!(DEFAULT_WINDOW_WIDTH >= MIN_WINDOW_WIDTH);
+        assert!(DEFAULT_WINDOW_HEIGHT >= MIN_WINDOW_HEIGHT);
+    }
 }
 
 #[test]

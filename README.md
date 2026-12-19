@@ -19,9 +19,9 @@ and an intelligent **Image Autoclicker** that watches the screen for image targe
 - Build and **run** automation programs in the **Logic Builder**: click images, wait, loop, and branch on whether an image is visible, with timeouts, reordering, autosave and JSON export/import.
 - Set the click interval to any integer from 1 to 10,000 ms (default: 100 ms).
 - Choose 1, 2, 4, or 8 Rayon threads for image matching (default: 2).
-- Use a compact, resizable window (down to 320x330) with five themes, an optional always-on-top
-  setting, and image previews.
-- View the latest scan duration and total click count in the main window dashboard.
+- Use a modern, resizable window (down to 640x480) with a sidebar, five themes, an optional
+  always-on-top pin, and thumbnails of your target images.
+- Watch live statistics on every panel: clicks, speed (CPS) or the last scan time, and running time.
 - Use configurable 1-, 2-, 4-, or 8-thread Rayon pools with SIMD-enabled
   matching and no OpenCV runtime dependency.
 - Build a standalone executable with the rusty-cursor icon embedded.
@@ -53,12 +53,12 @@ cargo run --release
 
 ## Use
 
-1. Open **Settings** and choose the number of image slots, click interval, and
-   matching thread count.
-2. Select an image for each target slot.
-3. Set the click interval, matching threads, and any preferred theme or
-   always-on-top option.
-4. Return to the main view and press **Start**.
+1. Open **Images** in the sidebar and click a slot (or the **+** tile) to choose
+   each target image.
+2. Set the click interval and the number of matching threads on the same panel.
+3. Press **Start scanning** (or the start hotkey, F1 by default).
+
+Themes, hotkeys, always-on-top and hide-while-running are in **Settings**.
 
 The app scans the virtual desktop, moves the pointer to the center of a detected
 target, and clicks. A scan interval of 10 ms is the intended idle interval; the
