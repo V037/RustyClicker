@@ -3,6 +3,7 @@ use super::{
     paint::Fonts,
     ui::{Action, Hit},
 };
+use crate::core::CoreError;
 use crate::engine::{ClassicJob, ImageJob, ImageLiveSettings, Job, JobKind, RunHandle, StopReason};
 use crate::gui::preferences::vk_to_string;
 use crate::input::ClickButton;
@@ -63,6 +64,12 @@ pub(crate) struct ActiveRun {
     /// Image-clicker settings that may change mid-run.
     pub(crate) image_live: Option<Arc<ImageLiveSettings>>,
     pub(crate) started: Instant,
+}
+
+/// Details kept while showing the "Windows blocked the click" notice banner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InputErrorNotice {
+    pub(crate) os_error: Option<u32>,
 }
 
 /// Statistics of a run, live or final.
@@ -142,6 +149,10 @@ pub(crate) struct AppState {
     /// window procedure after the handler returns, never while `AppState` is borrowed:
     /// a message box runs a nested message loop that re-enters the window procedure.
     pub(crate) pending_messages: std::cell::RefCell<Vec<(String, MESSAGEBOX_STYLE)>>,
+    /// Whether this process already has administrator privileges.
+    pub(crate) is_elevated: bool,
+    /// Shown as an inline banner when Windows rejects simulated mouse clicks.
+    pub(crate) input_error: Option<InputErrorNotice>,
 }
 
 fn status_index(kind: JobKind) -> usize {
@@ -195,6 +206,8 @@ impl AppState {
             config: crate::config::Config::default(),
             config_path: crate::config::default_config_path(),
             pending_messages: Default::default(),
+            is_elevated: super::elevation::is_elevated(),
+            input_error: None,
         };
         state.load_preferences();
         state.logic_editor = crate::logic::Editor::from_program(&state.config.logic);
@@ -341,6 +354,9 @@ impl AppState {
         });
         match spawned {
             Ok(handle) => {
+                if self.input_error.take().is_some() {
+                    self.relayout(window);
+                }
                 self.run = Some(ActiveRun {
                     handle,
                     image_live,
@@ -369,8 +385,13 @@ impl AppState {
         };
         let reason = run.handle.outcome().unwrap_or(StopReason::Requested);
         self.restore_window(window);
+        let had_banner = self.input_error.is_some();
         self.record_finished(&run, &reason);
-        Self::invalidate(window);
+        if self.input_error.is_some() != had_banner {
+            self.relayout(window);
+        } else {
+            Self::invalidate(window);
+        }
     }
 
     /// Keeps the final statistics and sets the outcome message.
@@ -379,6 +400,11 @@ impl AppState {
         let mut stats = Self::stats_of(&run.handle, run.started.elapsed());
         stats.running = false;
         self.last_run = Some(stats);
+        if let StopReason::Error(CoreError::InputDelivery { os_error, .. }) = reason {
+            self.input_error = Some(InputErrorNotice {
+                os_error: *os_error,
+            });
+        }
         let start_str = vk_to_string(self.config.general.start_hotkey);
         let message = match reason {
             StopReason::Requested => format!("Stopped. Press {start_str} to start again."),
@@ -440,6 +466,12 @@ impl AppState {
         if self.begin_run(window, Box::new(job), Some(live)) {
             self.set_status(JobKind::Image, "Scanning the screen…");
             Self::invalidate(window);
+        }
+    }
+
+    pub(crate) fn dismiss_input_error(&mut self, window: HWND) {
+        if self.input_error.take().is_some() {
+            self.relayout(window);
         }
     }
 

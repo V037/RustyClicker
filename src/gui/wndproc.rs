@@ -256,6 +256,30 @@ unsafe fn perform(window: HWND, state_ptr: *mut AppState, action: Action) {
                 }
                 return;
             }
+            Action::RelaunchAdmin => {
+                // Save current preferences before replacing the process, and run
+                // ShellExecuteW outside any &mut AppState borrow (UAC is modal).
+                (*state_ptr).save_preferences();
+                match super::elevation::relaunch_as_admin(window) {
+                    super::elevation::RelaunchOutcome::Started => {
+                        let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                    super::elevation::RelaunchOutcome::Cancelled => {
+                        let state = &mut *state_ptr;
+                        state.show_message(
+                            "Administrator permission was cancelled. Windows may keep blocking clicks sent to elevated windows until RustyClicker runs as administrator.",
+                            MB_ICONWARNING,
+                        );
+                    }
+                    super::elevation::RelaunchOutcome::Failed(message) => {
+                        (*state_ptr).show_message(
+                            &message,
+                            windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+                        );
+                    }
+                }
+                return;
+            }
             _ => {}
         }
         let state = &mut *state_ptr;
@@ -315,10 +339,12 @@ unsafe fn perform(window: HWND, state_ptr: *mut AppState, action: Action) {
             Action::LogicAdd(step) => state.logic_add(window, step),
             Action::LogicDelete => state.logic_delete(window),
             Action::LogicMove(up) => state.logic_move(window, up),
+            Action::DismissInputError => state.dismiss_input_error(window),
             Action::ChooseImage(_)
             | Action::AddSlot
             | Action::LogicExport
-            | Action::LogicImport => {}
+            | Action::LogicImport
+            | Action::RelaunchAdmin => {}
         }
         state.relayout(window);
     }

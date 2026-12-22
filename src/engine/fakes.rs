@@ -45,6 +45,7 @@ impl Mouse for FakeMouse {
                 inserted: 1,
                 expected: 2,
                 release_failed: false,
+                os_error: None,
             });
         }
         let at = log.position;

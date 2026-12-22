@@ -1,9 +1,12 @@
 use crate::core::CoreError;
 use serde::{Deserialize, Serialize};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEINPUT, SendInput,
+use windows::Win32::{
+    Foundation::{ERROR_SUCCESS, GetLastError, SetLastError},
+    UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+        MOUSEINPUT, SendInput,
+    },
 };
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,10 +80,15 @@ pub fn send_mouse_click(button: ClickButton) -> Result<(), CoreError> {
             },
         },
     ];
+    unsafe { SetLastError(ERROR_SUCCESS) };
     let inserted = unsafe { SendInput(&inputs, input_size) };
     if inserted == inputs.len() as u32 {
         return Ok(());
     }
+    let os_error = match unsafe { GetLastError().0 } {
+        0 => None,
+        code => Some(code),
+    };
 
     if inserted > 0 {
         // Release the button that was actually pressed (was always LEFTUP, which left
@@ -99,6 +107,7 @@ pub fn send_mouse_click(button: ClickButton) -> Result<(), CoreError> {
                 inserted,
                 expected: inputs.len() as u32,
                 release_failed: true,
+                os_error,
             });
         }
     }
@@ -106,6 +115,7 @@ pub fn send_mouse_click(button: ClickButton) -> Result<(), CoreError> {
         inserted,
         expected: inputs.len() as u32,
         release_failed: false,
+        os_error,
     })
 }
 

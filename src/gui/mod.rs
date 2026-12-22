@@ -6,6 +6,7 @@
 
 pub(crate) mod controls;
 pub(crate) mod dialogs;
+pub(crate) mod elevation;
 pub(crate) mod gdi;
 pub(crate) mod logic_gui;
 pub(crate) mod paint;

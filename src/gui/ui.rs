@@ -40,6 +40,8 @@ pub(crate) enum Action {
     LogicExport,
     Theme(Theme),
     ToggleHide,
+    RelaunchAdmin,
+    DismissInputError,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

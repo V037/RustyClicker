@@ -31,6 +31,7 @@ pub enum CoreError {
         inserted: u32,
         expected: u32,
         release_failed: bool,
+        os_error: Option<u32>,
     },
 }
 
@@ -118,17 +119,89 @@ impl Display for CoreError {
                 inserted,
                 expected: _,
                 release_failed,
-            } if *release_failed => formatter.write_str(
-                "Windows accepted only part of the mouse click and could not release the button.",
-            ),
+                os_error,
+            } if *release_failed => match os_error {
+                Some(code) => write!(
+                    formatter,
+                    "Windows accepted only part of the mouse click and could not release the button (Windows error {code})."
+                ),
+                None => formatter.write_str(
+                    "Windows accepted only part of the mouse click and could not release the button.",
+                ),
+            },
             Self::InputDelivery {
-                inserted, expected, ..
-            } => write!(
-                formatter,
-                "Windows accepted only {inserted} of {expected} mouse click events."
-            ),
+                inserted,
+                expected,
+                os_error,
+                ..
+            } => match os_error {
+                Some(5) => write!(
+                    formatter,
+                    "Windows accepted only {inserted} of {expected} mouse click events (error 5: access denied)."
+                ),
+                Some(code) => write!(
+                    formatter,
+                    "Windows accepted only {inserted} of {expected} mouse click events (Windows error {code})."
+                ),
+                None => write!(
+                    formatter,
+                    "Windows accepted only {inserted} of {expected} mouse click events."
+                ),
+            },
         }
     }
 }
 
 impl std::error::Error for CoreError {}
+
+#[cfg(test)]
+mod tests {
+    use super::CoreError;
+
+    #[test]
+    fn input_delivery_formats_os_error_codes() {
+        let no_code = CoreError::InputDelivery {
+            inserted: 0,
+            expected: 2,
+            release_failed: false,
+            os_error: None,
+        };
+        assert_eq!(
+            no_code.to_string(),
+            "Windows accepted only 0 of 2 mouse click events."
+        );
+
+        let access_denied = CoreError::InputDelivery {
+            inserted: 0,
+            expected: 2,
+            release_failed: false,
+            os_error: Some(5),
+        };
+        assert_eq!(
+            access_denied.to_string(),
+            "Windows accepted only 0 of 2 mouse click events (error 5: access denied)."
+        );
+
+        let other = CoreError::InputDelivery {
+            inserted: 0,
+            expected: 2,
+            release_failed: false,
+            os_error: Some(87),
+        };
+        assert_eq!(
+            other.to_string(),
+            "Windows accepted only 0 of 2 mouse click events (Windows error 87)."
+        );
+
+        let release = CoreError::InputDelivery {
+            inserted: 1,
+            expected: 2,
+            release_failed: true,
+            os_error: Some(5),
+        };
+        assert_eq!(
+            release.to_string(),
+            "Windows accepted only part of the mouse click and could not release the button (Windows error 5)."
+        );
+    }
+}

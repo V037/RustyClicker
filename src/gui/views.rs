@@ -133,18 +133,116 @@ fn view(ui: &mut Ui, s: &AppState, client: Rect) {
     let x0 = ui.px(RAIL_W) + ui.px(PAD);
     let header = Rect::new(x0, 0, client.w - x0, ui.px(HEADER_H));
     header_bar(ui, s, header, client);
-    let content = Rect::new(
+    let mut content = Rect::new(
         x0,
         ui.px(HEADER_H),
         client.w - x0 - ui.px(PAD),
         client.h - ui.px(HEADER_H) - ui.px(PAD),
     );
+    if let Some(notice) = s.input_error
+        && s.active_panel != ActivePanel::Settings
+    {
+        let tight = s.active_panel == ActivePanel::Classical && content.h < ui.px(464);
+        content = input_error_banner(ui, s, content, notice.os_error, tight);
+    }
     match s.active_panel {
         ActivePanel::Classical => classic_panel(ui, s, content),
         ActivePanel::Clicker => images_panel(ui, s, content),
         ActivePanel::Logic => logic_panel(ui, s, content),
         ActivePanel::Settings => settings_panel(ui, s, content),
     }
+}
+
+/// Inline banner shown when Windows rejects `SendInput` mouse events. Explains why
+/// administrator rights are needed and offers a one-click UAC relaunch button when
+/// the app is not already elevated.
+fn input_error_banner(
+    ui: &mut Ui,
+    s: &AppState,
+    content: Rect,
+    os_error: Option<u32>,
+    tight: bool,
+) -> Rect {
+    let p = ui.p;
+    let banner_h = ui.px(if tight { 68 } else { 78 });
+    let gap = ui.px(if tight { 8 } else { GAP });
+    let (banner, rest) = content.take_top(banner_h, gap);
+
+    let tint = if s.is_elevated { p.danger } else { p.warning };
+    if let Some(c) = ui.painting() {
+        c.round_rect(
+            banner,
+            ui.px(10),
+            Some(mix(p.card, tint, if p.is_light { 10 } else { 14 })),
+            Some(mix(p.border, tint, 45)),
+        );
+    }
+    let inner = banner.inset(ui.px(12), ui.px(if tight { 8 } else { 10 }));
+    let (icon_box, body) = inner.take_left(ui.px(24), ui.px(10));
+    if let Some(c) = ui.painting() {
+        c.icon(
+            Rect::new(icon_box.x, icon_box.y, icon_box.w, ui.px(22)),
+            if s.is_elevated {
+                icon::WARNING
+            } else {
+                icon::SHIELD
+            },
+            true,
+            tint,
+        );
+    }
+
+    let (dismiss_rect, body) = body.take_right(ui.px(26), ui.px(8));
+    ui.icon_button(
+        Rect::new(dismiss_rect.x, dismiss_rect.y, ui.px(24), ui.px(24)),
+        icon::CLOSE,
+        Action::DismissInputError,
+        false,
+        false,
+    );
+
+    let text_area = if !s.is_elevated {
+        let (btn_area, left) = body.take_right(ui.px(158), ui.px(12));
+        let btn_h = ui.px(32);
+        let btn_rect = Rect::new(
+            btn_area.x,
+            btn_area.y + (btn_area.h - btn_h) / 2,
+            btn_area.w,
+            btn_h,
+        );
+        ui.button(
+            btn_rect,
+            "Restart as admin",
+            Some(icon::SHIELD),
+            None,
+            ButtonStyle::Primary,
+            Action::RelaunchAdmin,
+        );
+        left
+    } else {
+        body
+    };
+
+    let code_suffix = match os_error {
+        Some(5) => " (error 5: access denied)".to_owned(),
+        Some(code) => format!(" (error {code})"),
+        None => String::new(),
+    };
+    let (heading, message) = if s.is_elevated {
+        (
+            format!("Windows blocked the click{code_suffix}"),
+            "RustyClicker is already running as Administrator, so missing admin rights isn't the cause. Check that no UAC prompt or lock screen is active, and verify anti-cheat or security software isn't blocking simulated clicks.",
+        )
+    } else {
+        (
+            format!("Admin rights needed to click this window{code_suffix}"),
+            "Windows security (UIPI) blocks simulated clicks from a standard app into apps or games running as Administrator. Restarting RustyClicker as admin lets Windows accept the clicks.",
+        )
+    };
+    let (title_rect, msg_rect) = text_area.take_top(ui.px(18), ui.px(2));
+    ui.text(title_rect, &heading, Font::BodyStrong, p.text, Align::Left);
+    ui.paragraph(msg_rect, message, Font::Small, p.text_secondary);
+    rest
 }
 
 // --------------------------------------------------------------------- frame
@@ -317,6 +415,8 @@ fn header_bar(ui: &mut Ui, s: &AppState, header: Rect, client: Rect) {
         .unwrap_or("");
     let (subtitle, color) = if status.is_empty() {
         (about.as_str(), p.muted)
+    } else if status.starts_with("Stopped by error:") {
+        (status, p.danger)
     } else {
         (status, p.text_secondary)
     };
@@ -385,6 +485,11 @@ fn format_elapsed(elapsed: Duration) -> String {
 /// Returns the space above it.
 fn bottom_bar(ui: &mut Ui, s: &AppState, content: Rect, kind: JobKind, start_label: &str) -> Rect {
     let (bar, rest) = content.take_bottom(ui.px(BOTTOM_H), ui.px(GAP));
+    bottom_bar_in(ui, s, bar, kind, start_label);
+    rest
+}
+
+fn bottom_bar_in(ui: &mut Ui, s: &AppState, bar: Rect, kind: JobKind, start_label: &str) {
     let (button, tiles) = bar.take_right(ui.px(196).min(bar.w / 3), ui.px(GAP));
     let running = s.is_running(kind);
     if running {
@@ -442,14 +547,24 @@ fn bottom_bar(ui: &mut Ui, s: &AppState, content: Rect, kind: JobKind, start_lab
         }
     }
     ui.stat(cols[2], "Running time", &time, "", Font::Stat);
-    rest
 }
 
 /// A card with a section heading; returns the area under the heading.
 fn card(ui: &mut Ui, rect: Rect, title: &str) -> Rect {
+    card_styled(ui, rect, title, CARD_PAD, 16, 8)
+}
+
+fn card_styled(
+    ui: &mut Ui,
+    rect: Rect,
+    title: &str,
+    pad: i32,
+    head_h: i32,
+    head_gap: i32,
+) -> Rect {
     ui.card(rect);
-    let inner = rect.inset(ui.px(CARD_PAD), ui.px(CARD_PAD));
-    let (head, body) = inner.take_top(ui.px(16), ui.px(8));
+    let inner = rect.inset(ui.px(pad), ui.px(pad));
+    let (head, body) = inner.take_top(ui.px(head_h), ui.px(head_gap));
     ui.section(head, title);
     body
 }
@@ -457,18 +572,26 @@ fn card(ui: &mut Ui, rect: Rect, title: &str) -> Rect {
 // ----------------------------------------------------------------- clicker
 
 fn classic_panel(ui: &mut Ui, s: &AppState, content: Rect) {
-    let rest = bottom_bar(ui, s, content, JobKind::Classic, "Start clicking");
+    let compact = content.h < ui.px(388);
+    let pad = if compact { 10 } else { CARD_PAD };
+    let gap = if compact { 8 } else { GAP };
+    let ch = ui.px(if compact { 30 } else { CONTROL_H });
+    let head_h = if compact { 14 } else { 16 };
+    let head_gap = if compact { 4 } else { 8 };
+    let card_h = ui.px(pad * 2 + head_h + head_gap) + ch;
+    let bottom_h = if compact { 48 } else { BOTTOM_H };
+
+    let (bar, rest) = content.take_bottom(ui.px(bottom_h), ui.px(gap));
+    bottom_bar_in(ui, s, bar, JobKind::Classic, "Start clicking");
     let c = &s.config.classic;
-    let ch = ui.px(CONTROL_H);
-    let card_h = ui.px(CARD_PAD * 2 + 16 + 8 + CONTROL_H);
 
     // Interval and random offset.
-    let (interval, rest) = rest.take_top(card_h, ui.px(GAP));
+    let (interval, rest) = rest.take_top(card_h, ui.px(gap));
     ui.card(interval);
-    let inner = interval.inset(ui.px(CARD_PAD), ui.px(CARD_PAD));
+    let inner = interval.inset(ui.px(pad), ui.px(pad));
     let (random_area, time_area) =
         inner.take_right((inner.w * 34 / 100).min(ui.px(230)), ui.px(24));
-    let (head, row) = time_area.take_top(ui.px(16), ui.px(8));
+    let (head, row) = time_area.take_top(ui.px(head_h), ui.px(head_gap));
     ui.section(head, "Click interval");
     let fields = Rect::new(row.x, row.y, row.w, ch).columns(4, ui.px(8));
     ui.field(fields[0], s.hours_input, None, Some("h"));
@@ -480,7 +603,7 @@ fn classic_panel(ui: &mut Ui, s: &AppState, content: Rect) {
         Rect::new(random_area.x - ui.px(12), inner.y, 1, inner.h),
         ui.p.border,
     );
-    let (head, row) = random_area.take_top(ui.px(16), ui.px(8));
+    let (head, row) = random_area.take_top(ui.px(head_h), ui.px(head_gap));
     ui.section(head, "Random offset");
     let row = Rect::new(row.x, row.y, row.w, ch);
     let (toggle_area, field_area) = row.take_left(ui.px(46), ui.px(10));
@@ -488,9 +611,9 @@ fn classic_panel(ui: &mut Ui, s: &AppState, content: Rect) {
     ui.field(field_area, s.random_input, Some("±"), Some("ms"));
 
     // Button / type.
-    let (row1, rest) = rest.take_top(card_h, ui.px(GAP));
-    let cols = row1.columns(2, ui.px(GAP));
-    let body = card(ui, cols[0], "Mouse button");
+    let (row1, rest) = rest.take_top(card_h, ui.px(gap));
+    let cols = row1.columns(2, ui.px(gap));
+    let body = card_styled(ui, cols[0], "Mouse button", pad, head_h, head_gap);
     let selected = match c.button {
         ClickButton::Left => 0,
         ClickButton::Right => 1,
@@ -508,7 +631,7 @@ fn classic_panel(ui: &mut Ui, s: &AppState, content: Rect) {
             })
         },
     );
-    let body = card(ui, cols[1], "Click type");
+    let body = card_styled(ui, cols[1], "Click type", pad, head_h, head_gap);
     ui.segmented(
         Rect::new(body.x, body.y, body.w, ch),
         &["Single", "Double"],
@@ -523,15 +646,16 @@ fn classic_panel(ui: &mut Ui, s: &AppState, content: Rect) {
     );
 
     // Repeat / position, each with a detail row.
-    let detail_h = ui.px(32);
-    let row2_h = card_h + ui.px(8) + detail_h;
+    let detail_h = ui.px(if compact { 28 } else { 32 });
+    let detail_gap = ui.px(if compact { 6 } else { 8 });
+    let row2_h = card_h + detail_gap + detail_h;
     let (row2, _) = rest.take_top(row2_h, 0);
-    let cols = row2.columns(2, ui.px(GAP));
+    let cols = row2.columns(2, ui.px(gap));
     let stop_key = vk_to_string(s.config.general.stop_hotkey);
 
-    let body = card(ui, cols[0], "Repeat");
+    let body = card_styled(ui, cols[0], "Repeat", pad, head_h, head_gap);
     let (seg, detail) =
-        Rect::new(body.x, body.y, body.w, ch + ui.px(8) + detail_h).take_top(ch, ui.px(8));
+        Rect::new(body.x, body.y, body.w, ch + detail_gap + detail_h).take_top(ch, detail_gap);
     let counted = c.repeat_mode == ClassicalRepeatMode::Count;
     ui.segmented(
         seg,
@@ -557,9 +681,9 @@ fn classic_panel(ui: &mut Ui, s: &AppState, content: Rect) {
         );
     }
 
-    let body = card(ui, cols[1], "Position");
+    let body = card_styled(ui, cols[1], "Position", pad, head_h, head_gap);
     let (seg, detail) =
-        Rect::new(body.x, body.y, body.w, ch + ui.px(8) + detail_h).take_top(ch, ui.px(8));
+        Rect::new(body.x, body.y, body.w, ch + detail_gap + detail_h).take_top(ch, detail_gap);
     let fixed = c.location_mode == ClassicalLocationMode::Pick;
     ui.segmented(seg, &["Cursor", "Fixed point"], usize::from(fixed), |i| {
         Action::LocationMode(if i == 1 {

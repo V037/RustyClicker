@@ -48,6 +48,7 @@ pub(crate) mod icon {
     pub(crate) const SAVE: char = '\u{E74E}';
     pub(crate) const TARGET: char = '\u{E81D}';
     pub(crate) const WARNING: char = '\u{E7BA}';
+    pub(crate) const SHIELD: char = '\u{EA18}';
 }
 
 static GDIPLUS: std::sync::Once = std::sync::Once::new();
