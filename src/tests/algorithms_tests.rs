@@ -1,8 +1,4 @@
-use crate::config::{ClassicalLocationMode, ClassicalRepeatMode, Config, Theme};
 use crate::core::CoreError;
-use crate::gui::{
-    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, scale,
-};
 use crate::input::ClickButton;
 use crate::matching::{
     DEFAULT_CLICK_DELAY_MS, DEFAULT_MATCH_THREADS, MATCH_THREAD_OPTIONS, MAX_CLICK_DELAY_MS,
@@ -297,118 +293,6 @@ fn rejects_zero_sized_templates_without_dividing_by_zero() {
 }
 
 #[test]
-fn old_preferences_use_default_click_delay_and_theme() {
-    let (config, migrated) = Config::from_json(br#"{"image_paths":[],"always_on_top":true}"#)
-        .expect("existing preferences remain readable");
-    assert!(migrated);
-    assert_eq!(config.image.click_delay_ms, default_click_delay_ms());
-    assert_eq!(config.image.match_threads, DEFAULT_MATCH_THREADS);
-    assert_eq!(config.general.theme, Theme::Dark);
-    assert_eq!(config.image.slot_count, 3);
-    assert!(config.general.always_on_top);
-    assert_eq!(config.general.start_hotkey, 0x70);
-    assert_eq!(config.general.stop_hotkey, 0x71);
-    assert_eq!(config.general.close_hotkey, 0x72);
-    assert!(!config.general.hide_when_active);
-    let defaults = Config::default();
-    assert_eq!(defaults.image.click_delay_ms, DEFAULT_CLICK_DELAY_MS);
-    assert_eq!(defaults.image.match_threads, DEFAULT_MATCH_THREADS);
-    assert_eq!(defaults.image.slot_count, 3);
-    assert_eq!(defaults.classic.interval_ms(), 100);
-    assert_eq!(defaults.classic.button, ClickButton::Left);
-    assert!(!defaults.general.hide_when_active);
-}
-
-#[test]
-fn every_legacy_setting_survives_migration() {
-    let legacy = br#"{
-        "image_paths": ["target.png"],
-        "always_on_top": true, "click_delay_ms": 500, "match_threads": 8,
-        "theme": "purple", "image_count": 37, "classical_delay_ms": 25,
-        "classical_button": "right", "classical_hours": 1, "classical_mins": 2,
-        "classical_secs": 3, "classical_millis": 456,
-        "classical_random_offset_enabled": true, "classical_random_offset_ms": 25,
-        "classical_click_type": "double", "classical_repeat_mode": "count",
-        "classical_repeat_count": 42, "classical_location_mode": "pick",
-        "classical_pick_x": 100, "classical_pick_y": 200,
-        "start_hotkey": 115, "stop_hotkey": 116, "close_hotkey": 117,
-        "hide_when_active": true
-    }"#;
-    let (config, migrated) = Config::from_json(legacy).expect("legacy file migrates");
-    assert!(migrated);
-    let (general, classic, image) = (&config.general, &config.classic, &config.image);
-    assert!(general.always_on_top && general.hide_when_active);
-    assert_eq!(general.theme, Theme::Purple);
-    assert_eq!(
-        (
-            general.start_hotkey,
-            general.stop_hotkey,
-            general.close_hotkey
-        ),
-        (0x73, 0x74, 0x75)
-    );
-    assert_eq!(
-        (image.click_delay_ms, image.match_threads, image.slot_count),
-        (500, 8, 37)
-    );
-    assert_eq!(
-        image.image_paths[0],
-        Some(std::path::PathBuf::from("target.png"))
-    );
-    assert_eq!(classic.button, ClickButton::Right);
-    assert_eq!(
-        (classic.hours, classic.mins, classic.secs, classic.millis),
-        (1, 2, 3, 456)
-    );
-    assert!(classic.random_offset_enabled);
-    assert_eq!(classic.random_offset_ms, 25);
-    assert_eq!(classic.click_type, crate::input::ClickType::Double);
-    assert_eq!(classic.repeat_mode, ClassicalRepeatMode::Count);
-    assert_eq!(classic.repeat_count, 42);
-    assert_eq!(classic.location_mode, ClassicalLocationMode::Pick);
-    assert_eq!((classic.pick_x, classic.pick_y), (100, 200));
-    // Re-saved in the new format, it reads back identically.
-    let (again, migrated_again) = Config::from_json(&config.to_json()).unwrap();
-    assert!(!migrated_again);
-    assert_eq!(again, config);
-}
-
-#[test]
-fn vk_to_string_formats_keys() {
-    use crate::gui::preferences::vk_to_string;
-    assert_eq!(vk_to_string(0x70), "F1");
-    assert_eq!(vk_to_string(0x71), "F2");
-    assert_eq!(vk_to_string(0x72), "F3");
-    assert_eq!(vk_to_string(0x1B), "Esc");
-    assert_eq!(vk_to_string(0x20), "Space");
-}
-
-#[test]
-fn custom_hotkeys_format_labels_and_tips() {
-    use crate::gui::preferences::vk_to_string;
-    let start_str = vk_to_string(0x73);
-    let stop_str = vk_to_string(0x74);
-    let close_str = vk_to_string(0x75);
-    let menu_tip = format!("Tip: Open Classical or Images, then press {start_str} to start.");
-    let ready_text = format!("Ready  |  Press {start_str} to start, {stop_str} to stop.");
-    let stopped_text = format!("Stopped. Press {start_str} to start.");
-    let global_hotkeys = format!(
-        "Global Hotkeys:  [{start_str}] Start   •   [{stop_str}] Stop   •   [{close_str}] Close"
-    );
-
-    assert_eq!(
-        menu_tip,
-        "Tip: Open Classical or Images, then press F4 to start."
-    );
-    assert_eq!(ready_text, "Ready  |  Press F4 to start, F5 to stop.");
-    assert_eq!(stopped_text, "Stopped. Press F4 to start.");
-    assert_eq!(
-        global_hotkeys,
-        "Global Hotkeys:  [F4] Start   •   [F5] Stop   •   [F6] Close"
-    );
-}
-
-#[test]
 fn classical_click_button_names() {
     assert_eq!(ClickButton::Left.name(), "Left Click");
     assert_eq!(ClickButton::Right.name(), "Right Click");
@@ -442,23 +326,6 @@ fn match_thread_options_and_saved_values_are_validated() {
 }
 
 #[test]
-fn ui_dimensions_scale_with_windows_dpi() {
-    assert_eq!(scale(100, 1.0), 100);
-    assert_eq!(scale(100, 1.5), 150);
-    assert_eq!(scale(0, 2.0), 1, "never collapses to zero");
-    assert_eq!(
-        scale(DEFAULT_WINDOW_WIDTH, 1.5),
-        DEFAULT_WINDOW_WIDTH * 3 / 2
-    );
-    // The panels are laid out for at least this much room.
-    const {
-        assert!(MIN_WINDOW_WIDTH >= 640 && MIN_WINDOW_HEIGHT >= 480);
-        assert!(DEFAULT_WINDOW_WIDTH >= MIN_WINDOW_WIDTH);
-        assert!(DEFAULT_WINDOW_HEIGHT >= MIN_WINDOW_HEIGHT);
-    }
-}
-
-#[test]
 fn classical_click_type_names() {
     assert_eq!(crate::input::ClickType::Single.name(), "Single");
     assert_eq!(crate::input::ClickType::Double.name(), "Double");
@@ -466,27 +333,6 @@ fn classical_click_type_names() {
         crate::input::ClickType::default(),
         crate::input::ClickType::Single
     );
-}
-
-#[test]
-fn classical_fast_rng_generates_within_bounds() {
-    let mut rng = crate::engine::FastRng::new();
-    for _ in 0..100 {
-        let val = rng.gen_range(-40, 40);
-        assert!((-40..=40).contains(&val));
-    }
-    assert_eq!(rng.gen_range(10, 10), 10);
-    assert_eq!(rng.gen_range(20, 10), 20);
-}
-
-#[test]
-fn new_run_handle_starts_running_and_empty() {
-    let handle = crate::engine::RunHandle::new(crate::engine::JobKind::Classic);
-    assert!(handle.is_running());
-    assert!(!handle.stop_requested());
-    assert_eq!(handle.clicks(), 0);
-    assert_eq!(handle.cps(), 0);
-    assert_eq!(handle.outcome(), None);
 }
 
 #[test]

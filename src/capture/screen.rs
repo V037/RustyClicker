@@ -254,7 +254,9 @@ pub fn attach_input_desktop() {
     }
     ATTACHED.set(true);
     unsafe {
-        let desk = OpenInputDesktop(0, 0, 0x0100);
+        // Every desktop right (0x1FF). With fewer, Windows refuses all mouse and keyboard
+        // input this thread sends afterwards ("access denied").
+        let desk = OpenInputDesktop(0, 0, 0x01FF);
         // Fails harmlessly if the thread already owns windows; it then keeps its desktop.
         if !desk.is_null() && SetThreadDesktop(desk) == 0 {
             let _ = CloseDesktop(desk);
@@ -414,4 +416,31 @@ pub fn crop_bgra(
     }
 
     Some(out)
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::attach_input_desktop;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+
+    /// The thread that looks at the screen is also the one that clicks.
+    #[test]
+    fn input_still_works_after_attaching() {
+        let nudge = || {
+            let input = INPUT {
+                r#type: INPUT_MOUSE,
+                ..Default::default()
+            };
+            unsafe { SendInput(&[input], size_of::<INPUT>() as i32) }
+        };
+        let (before, after) = std::thread::spawn(move || {
+            let before = nudge();
+            attach_input_desktop();
+            (before, nudge())
+        })
+        .join()
+        .unwrap();
+        // Without a usable desktop (locked, service) neither works; that is fine here.
+        assert_eq!(before, after);
+    }
 }

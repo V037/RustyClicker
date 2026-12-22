@@ -582,10 +582,50 @@ impl PreparedTemplate {
         stop: Option<&AtomicBool>,
         thread_count: usize,
     ) -> Result<Option<MatchResult>, CoreError> {
+        Ok(self
+            .scan(screen_gray, screen_width, screen_height, stop, thread_count)?
+            .into_iter()
+            .next()
+            .filter(|best| best.score > confidence))
+    }
+
+    /// Every place that scores above `confidence`, best first. Of overlapping places only
+    /// the best one is kept.
+    pub fn find_all(
+        &self,
+        screen_gray: &[u8],
+        screen_width: u32,
+        screen_height: u32,
+        confidence: f32,
+        stop: Option<&AtomicBool>,
+        thread_count: usize,
+    ) -> Result<Vec<MatchResult>, CoreError> {
+        let mut kept: Vec<MatchResult> = Vec::new();
+        for hit in self.scan(screen_gray, screen_width, screen_height, stop, thread_count)? {
+            if hit.score > confidence
+                && kept.iter().all(|k| {
+                    k.x.abs_diff(hit.x) * 2 >= self.width || k.y.abs_diff(hit.y) * 2 >= self.height
+                })
+            {
+                kept.push(hit);
+            }
+        }
+        Ok(kept)
+    }
+
+    /// All refined candidates, best first.
+    fn scan(
+        &self,
+        screen_gray: &[u8],
+        screen_width: u32,
+        screen_height: u32,
+        stop: Option<&AtomicBool>,
+        thread_count: usize,
+    ) -> Result<Vec<MatchResult>, CoreError> {
         let stopped = || stop.is_some_and(|flag| flag.load(Ordering::Acquire));
         if !self.is_valid() || self.width > screen_width || self.height > screen_height || stopped()
         {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let width = usize::try_from(screen_width)
             .map_err(|_| CoreError::DimensionsTooLarge("Screenshot width"))?;
@@ -601,19 +641,21 @@ impl PreparedTemplate {
             )));
         }
         let pool = match_pool(thread_count)?;
-        let best = pool.install(|| self.search(screen_gray, width, height, &stopped));
+        let found = pool.install(|| self.search(screen_gray, width, height, &stopped));
         if stopped() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        Ok(best
-            .filter(|best| !best.score.is_nan() && best.score > confidence)
-            .map(|best| MatchResult {
-                x: best.x as u32,
-                y: best.y as u32,
+        Ok(found
+            .into_iter()
+            .filter(|hit| !hit.score.is_nan())
+            .map(|hit| MatchResult {
+                x: hit.x as u32,
+                y: hit.y as u32,
                 width: self.width,
                 height: self.height,
-                score: best.score,
-            }))
+                score: hit.score,
+            })
+            .collect())
     }
 
     pub fn find_match(
@@ -645,7 +687,7 @@ impl PreparedTemplate {
         width: usize,
         height: usize,
         stopped: &dyn Fn() -> bool,
-    ) -> Option<Candidate> {
+    ) -> Vec<Candidate> {
         // The screen pyramid is built once and shared by all patterns.
         let mut pyramid = vec![Plane::copy_from(screen, width, height, width, true)];
         for _ in 0..self.coarse_level {
@@ -667,7 +709,7 @@ impl PreparedTemplate {
         let mut candidates = Vec::new();
         for phase in &self.phases {
             if stopped() {
-                return None;
+                return Vec::new();
             }
             let peaks = coarse_peaks(&phase.pattern, coarse, integral.as_ref(), self.candidates);
             for (score, cx, cy) in peaks {
@@ -683,7 +725,7 @@ impl PreparedTemplate {
 
         for level in (0..self.coarse_level).rev() {
             if stopped() {
-                return None;
+                return Vec::new();
             }
             let phases = &self.levels[level];
             let image = &pyramid[level];
@@ -720,7 +762,7 @@ impl PreparedTemplate {
             // the intermediate levels are misaligned too and can rank the target low.
             candidates = suppress(candidates, 0, self.candidates);
         }
-        candidates.into_iter().next()
+        candidates
     }
 }
 
@@ -920,6 +962,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn finds_every_copy_once() {
+        let (w, h) = (640u32, 400u32);
+        let mut screen = noise((w * h) as usize, 5);
+        let tile = noise(24 * 24, 99);
+        let spots = [(10u32, 13u32), (300, 77), (301, 240), (601, 370)];
+        for (x, y) in spots {
+            for row in 0..24u32 {
+                let at = ((y + row) * w + x) as usize;
+                screen[at..at + 24]
+                    .copy_from_slice(&tile[(row * 24) as usize..(row * 24 + 24) as usize]);
+            }
+        }
+        let template = PreparedTemplate::new(RgbaImage::from_fn(24, 24, |x, y| {
+            let g = tile[(y * 24 + x) as usize];
+            image::Rgba([g, g, g, 255])
+        }))
+        .unwrap();
+        let mut hits: Vec<_> = template
+            .find_all(&screen, w, h, 0.9, None, 2)
+            .unwrap()
+            .iter()
+            .map(|hit| (hit.x, hit.y))
+            .collect();
+        hits.sort_unstable();
+        assert_eq!(hits, spots);
     }
 
     #[test]

@@ -1,5 +1,34 @@
 # Changelog
 
+## [2.0.0] - 2026-12-22 (Stable)
+
+RustyClicker is now an automation app: a new interface and a new engine, written from zero.
+
+### Fixed
+
+- **"Windows accepted only 0 of 2 mouse click events (error 5: access denied)"**: the real cause was in RustyClicker, not in Windows. Before looking at the screen, the working thread was attached to the desktop with too few rights, after which Windows refused every click from it. Restarting as administrator could not help. Clicks after a screen capture work again; the Python extension shares the fix.
+- Pictures are found on every monitor, not only the primary one.
+
+### Added
+
+- **Flows**: any number of named automations, with 35 kinds of steps (mouse, keyboard, pictures, OCR, colors, conditions, loops, variables, files, clipboard, windows, programs, commands, web requests, screenshots, notifications, sounds).
+- **Variables and calculations** in every field, with functions for text, lists, JSON, regular expressions, dates and random numbers.
+- **Triggers**: hotkeys, intervals, times of day, a window opening, a clipboard change, the start of RustyClicker.
+- **Recorder** that turns what you do into editable steps, including pictures of what you clicked.
+- **Pickers** on a frozen screen for points, areas, colors and pictures; "Find it now" tests a picture at once.
+- **Debugging**: highlighted running step, log, live variables, pause, single steps, run from here, and warnings about mistakes before a run. The log is also kept in `activity.txt`.
+- **Per-step error handling**: stop, carry on, or try again.
+- **Undo/redo, drag and drop, copy and paste**, ready-made flows, and sharing as one `.rustyflow` file.
+- Tray icon, a status line at the top of the screen, start with Windows, portable mode, command line (`--run`, `--stop`, `--minimized`).
+- The quick clicker can press keys, click a fixed point, vary time and place, and run while a key is held.
+
+### Changed
+
+- The interface uses egui. The executable is larger (about 8 MB instead of 0.9 MB).
+- Default hotkeys are F6 (quick clicker), F8 (stop) and F9 (record).
+- Settings live in `%APPDATA%\RustyClicker\v2`. The first start imports the settings, images and Logic program of 1.x; the old file is not changed.
+- Building needs Rust 1.95.
+
 ## [1.5.1] - 2026-12-22 (Stable)
 
 ### Added

@@ -1,6 +1,6 @@
 use crate::core::CoreError;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-use windows::Media::Ocr::OcrEngine;
+use windows::Media::Ocr::{OcrEngine, OcrResult};
 use windows::Storage::Streams::DataWriter;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,12 +35,7 @@ impl FastOcr {
         Ok(Self { engine })
     }
 
-    pub fn recognize_bgra(
-        &self,
-        bgra: &[u8],
-        width: u32,
-        height: u32,
-    ) -> Result<(String, Vec<OcrWord>), CoreError> {
+    fn run(&self, bgra: &[u8], width: u32, height: u32) -> Result<OcrResult, CoreError> {
         if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
             return Err(CoreError::InvalidImageDimensions);
         }
@@ -69,15 +64,21 @@ impl FastOcr {
             .map_err(|e| CoreError::MatcherExecution(format!("RecognizeAsync error: {}", e)))?
             .join()
             .map_err(|e| CoreError::MatcherExecution(format!("OCR recognition error: {}", e)))?;
+        Ok(result)
+    }
 
-        let full_text = result
-            .Text()
-            .map_err(|e| CoreError::MatcherExecution(e.to_string()))?
-            .to_string();
-
-        let mut words_list = Vec::new();
-        if let Ok(lines) = result.Lines() {
-            for line in lines {
+    /// The recognized words, line by line.
+    pub fn recognize_lines(
+        &self,
+        bgra: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<Vec<OcrWord>>, CoreError> {
+        let result = self.run(bgra, width, height)?;
+        let mut lines = Vec::new();
+        if let Ok(found) = result.Lines() {
+            for line in found {
+                let mut words_list = Vec::new();
                 if let Ok(words) = line.Words() {
                     for word in words {
                         let text = word.Text().map(|t| t.to_string()).unwrap_or_default();
@@ -91,10 +92,26 @@ impl FastOcr {
                         });
                     }
                 }
+                lines.push(words_list);
             }
         }
+        Ok(lines)
+    }
 
-        Ok((full_text, words_list))
+    pub fn recognize_bgra(
+        &self,
+        bgra: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<(String, Vec<OcrWord>), CoreError> {
+        let lines = self.recognize_lines(bgra, width, height)?;
+        let text = lines
+            .iter()
+            .flatten()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok((text, lines.into_iter().flatten().collect()))
     }
 
     pub fn recognize_screen(

@@ -1,92 +1,97 @@
-<img width="97" height="105" alt="immagine-removebg-preview" src="https://github.com/user-attachments/assets/13c16a91-deb2-4c00-95a6-8a2ff50697d5" />
+<img width="97" height="105" alt="RustyClicker" src="https://github.com/user-attachments/assets/13c16a91-deb2-4c00-95a6-8a2ff50697d5" />
 
 # RustyClicker  <img alt="GitHub code size in bytes" src="https://img.shields.io/github/languages/code-size/V037/RustyClicker"> ![Lines of Code](./output/badge.svg)
 
-**Version:** v1.5.1 (Stable)
+**Version:** v2.0.0 (Stable)
 
-RustyClicker is a lightweight Windows autoclicker written in Rust. It provides both
-an ultra-fast **Classical Autoclicker** (direct hardware mouse clicking at current cursor position)
-and an intelligent **Image Autoclicker** that watches the screen for image targets and clicks them.
+RustyClicker automates Windows. Put steps in order (click this picture, read that
+number, type this, repeat until gold > 500) and start them with a hotkey, on a
+schedule, or when a window opens. It is one executable, written in Rust, with nothing
+to install. The fast autoclicker is still there too.
 
-## Features
+![A flow in RustyClicker](assets/screenshot.png)
 
-- **Classical Autoclicker**: Ultra-fast direct cursor clicking at current mouse position with configurable interval (down to 0 ms / uncapped), configurable mouse button (Left, Right, Middle), and live CPS/click metrics.
-- **Image Autoclicker**: Matches image targets against the screen using grayscale zero-mean normalized cross-correlation (ZNCC).
-- High-performance screen capture: GPU-accelerated DirectX 11 / DXGI Desktop Duplication with sub-millisecond texture staging and automatic fallback to GDI BitBlt.
-- Interactive hotkey remapping in Settings with single-keypress capture (defaults: F1 Start, F2 Stop, F3 Close).
-- Stealth mode ("Hide when active") to hide the application window while either autoclicker is running.
-- Configure between 1 and 99 image slots, and advance to the next configured target after a click.
-- Build and **run** automation programs in the **Logic Builder**: click images, wait, loop, and branch on whether an image is visible, with timeouts, reordering, autosave and JSON export/import.
-- Set the click interval to any integer from 1 to 10,000 ms (default: 100 ms).
-- Choose 1, 2, 4, or 8 Rayon threads for image matching (default: 2).
-- Use a modern, resizable window (down to 640x480) with a sidebar, five themes, an optional
-  always-on-top pin, and thumbnails of your target images.
-- Watch live statistics on every panel: clicks, speed (CPS) or the last scan time, and running time.
-- Use configurable 1-, 2-, 4-, or 8-thread Rayon pools with SIMD-enabled
-  matching and no OpenCV runtime dependency.
-- Build a standalone executable with the rusty-cursor icon embedded.
-- Store preferences in the per-user Windows app-data folder, independently of
-  the executable location.
+## What it does
+
+**Flows**: lists of steps you build by clicking, or by recording what you do.
+
+| | |
+| --- | --- |
+| Mouse and keyboard | Click a point, a **picture**, **words** (OCR) or a color; move, drag, scroll, type text, press keys |
+| Decide and repeat | If / otherwise, repeat, while, for each (lines, files, CSV rows, pictures on screen), wait until, run another flow |
+| Data | Variables and calculations, read text or a color from the screen, clipboard, files, ask me a question |
+| Windows and programs | Open anything, switch to / move / close windows, run a command, web requests, screenshots, notifications, sounds |
+
+- **Variables everywhere.** Write `{gold}` in any text, or calculate: `number(text) * 2`,
+  `random(1, 10)`, `match(page, "Order #(\d+)")`. The `{}` button lists all variables and functions.
+- **Starts by itself**: hotkey, every few minutes, time of day, when a window opens, when
+  something is copied, or when RustyClicker starts.
+- **Recorder**: do it once by hand and get readable steps you can edit, with pictures of
+  what you clicked.
+- **See what happens**: the running step is highlighted, with a log and live variables.
+  Pause, go step by step, run one step, or run from any step.
+- **When a step fails**: stop, carry on, or try again, chosen per step.
+- **Editing**: drag and drop, undo/redo, copy and paste, switch steps off, warnings about
+  mistakes before you run.
+- **Share** a flow as a single `.rustyflow` file; its pictures are inside.
+
+**Quick clicker**: any mouse button or key, at the mouse or a fixed point, from "as fast as
+possible" to once an hour, with optional random variation. On/off or while held.
+
+**Always a way out**: press **F8**, or push the mouse into a corner of the screen.
+
+## Get started
+
+1. Start RustyClicker, press **+** next to *Flows*, and choose a ready-made flow or an empty one.
+2. Press **Add step**, or **Record** and show it what to do.
+3. Press **Run**. Give the flow a hotkey to start it from any program.
+
+| Default hotkey | |
+| --- | --- |
+| F6 | Quick clicker on / off |
+| F8 | Stop everything |
+| F9 | Start and end a recording |
+
+### Good to know
+
+- Windows does not let a normal program control one that runs **as administrator**.
+  RustyClicker notices, says so, and can restart itself as administrator.
+- Some games and anti-cheat systems block automation or forbid it. Check their rules.
+- Reading text uses the OCR built into Windows, for the languages installed there.
+- Closing the window keeps RustyClicker in the tray, so hotkeys and schedules keep working.
+  This can be changed in the settings.
+- Pictures are searched on every monitor.
+
+### Command line
+
+```text
+RustyClicker.exe --run "My flow"     run a flow by name
+RustyClicker.exe --stop              stop everything
+RustyClicker.exe --minimized         start in the tray
+RustyClicker.exe file.rustyflow      import a flow
+```
+
+If RustyClicker is already running, the command goes to that window.
+
+### Your files
+
+Flows and settings are in `%APPDATA%\RustyClicker\v2`. If a folder named
+`RustyClicker Data` exists next to the executable, that is used instead (portable).
+Deleted flows are kept in `flows\deleted`. The first start of 2.0 imports the images, Logic program and
+settings of 1.x and leaves the old file as it is.
 
 ## Build
 
-Rust 1.91 or newer is required. On Windows, install the Rust MSVC toolchain and
-its required Visual Studio C++ build tools.
-
-Build the optimized executable with:
+Rust 1.95 or newer with the MSVC toolchain and the Visual Studio C++ build tools:
 
 ```powershell
 cargo build --release
 ```
 
-The output is:
+The result is `target\release\RustyClicker.exe`.
 
-```text
-target\release\RustyClicker.exe
-```
-
-To run directly from the project:
-
-```powershell
-cargo run --release
-```
-
-## Use
-
-1. Open **Images** in the sidebar and click a slot (or the **+** tile) to choose
-   each target image.
-2. Set the click interval and the number of matching threads on the same panel.
-3. Press **Start scanning** (or the start hotkey, F1 by default).
-
-Themes, hotkeys, always-on-top and hide-while-running are in **Settings**.
-
-The app scans the virtual desktop, moves the pointer to the center of a detected
-target, and clicks. A scan interval of 10 ms is the intended idle interval; the
-actual interval depends on capture and matching time and may be longer.
-
-## Matching and performance
-
-The matcher uses grayscale ZNCC with a confidence threshold of `0.90`. Template
-data is prepared when an image is loaded. Screen matching uses a built-in
-SSE2 ZNCC matcher running on a Rayon pool that can be configured to use 1, 2,
-4, or 8 threads, with two threads by default. A scan costs about the same
-whether or not the target is on screen (roughly 50-150 ms on a 4K screen). Matching uses a coarse-to-fine image
-pyramid, so its selected location is not guaranteed to be the first row-major
-match when a target appears more than once.
-
-In a release-mode synthetic benchmark on a 1920×1080 image with a 64×64 target,
-the matcher measured:
-
-| Case | Scan time |
-| --- | ---: |
-| No match | 38.08 ms |
-| Exact match | 24.80 ms |
-
-These timings are from one test run, not a hardware-independent performance
-guarantee. The test includes RGB-to-grayscale conversion and matching, but not
-Windows screen capture, cursor movement, or clicking. In particular, the
-10 ms scan interval is a target, not a guarantee that each full-screen scan
-finishes in 10 ms.
+The image matching, screen capture and OCR are also available to Python, see
+[PYTHON_API.md](PYTHON_API.md).
 
 ## Credits
 

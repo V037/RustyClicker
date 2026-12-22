@@ -84,7 +84,68 @@ impl DxgiCapture {
                     "No attached desktop display output found".to_owned(),
                 )))
             })?;
+            Self::for_output(device, context, output, &output_desc)
+        }
+    }
 
+    /// One capture per monitor, covering the whole desktop. Fails if any monitor cannot be
+    /// captured this way (rotated ones deliver their image unrotated), so the caller can
+    /// use GDI for everything instead of missing a screen.
+    #[cfg(feature = "app")]
+    pub(crate) fn all() -> Result<Vec<Self>, CoreError> {
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(capture_error)?;
+            let mut captures = Vec::new();
+            for a in 0.. {
+                let Ok(adapter) = factory.EnumAdapters1(a) else {
+                    break;
+                };
+                for o in 0.. {
+                    let Ok(output) = adapter.EnumOutputs(o) else {
+                        break;
+                    };
+                    let desc = output.GetDesc().map_err(capture_error)?;
+                    if !desc.AttachedToDesktop.as_bool() {
+                        continue;
+                    }
+                    if desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
+                        && desc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED
+                    {
+                        return Err(capture_error("rotated monitor"));
+                    }
+                    let (mut device, mut context) = (None, None);
+                    D3D11CreateDevice(
+                        &adapter.cast::<IDXGIAdapter>().map_err(capture_error)?,
+                        D3D_DRIVER_TYPE_UNKNOWN,
+                        HMODULE::default(),
+                        D3D11_CREATE_DEVICE_FLAG(0),
+                        Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0]),
+                        D3D11_SDK_VERSION,
+                        Some(&mut device),
+                        None,
+                        Some(&mut context),
+                    )
+                    .map_err(capture_error)?;
+                    let (Some(device), Some(context)) = (device, context) else {
+                        return Err(capture_error("no graphics device"));
+                    };
+                    captures.push(Self::for_output(device, context, output, &desc)?);
+                }
+            }
+            if captures.is_empty() {
+                return Err(capture_error("no monitor"));
+            }
+            Ok(captures)
+        }
+    }
+
+    fn for_output(
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        output: IDXGIOutput,
+        output_desc: &DXGI_OUTPUT_DESC,
+    ) -> Result<Self, CoreError> {
+        unsafe {
             let width = (output_desc.DesktopCoordinates.right - output_desc.DesktopCoordinates.left)
                 .max(1) as u32;
             let height = (output_desc.DesktopCoordinates.bottom
@@ -168,6 +229,90 @@ impl DxgiCapture {
         out: &mut Vec<u8>,
         format: PixelFormat,
     ) -> Result<(u32, u32, i32, i32), CoreError> {
+        let staging = self.refresh()?;
+        unsafe {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(capture_error)?;
+            let row_pitch = mapped.RowPitch as usize;
+            let width = self.width as usize;
+            let height = self.height as usize;
+            let src_ptr = mapped.pData as *const u8;
+            match format {
+                PixelFormat::Bgra => {
+                    out.resize(width * height * 4, 0);
+                    for (y, row_dst) in out.chunks_exact_mut(width * 4).enumerate() {
+                        row_dst.copy_from_slice(std::slice::from_raw_parts(
+                            src_ptr.add(y * row_pitch),
+                            width * 4,
+                        ));
+                    }
+                }
+                PixelFormat::Gray => {
+                    out.resize(width * height, 0);
+                    for (y, row_dst) in out.chunks_exact_mut(width).enumerate() {
+                        let row_src =
+                            std::slice::from_raw_parts(src_ptr.add(y * row_pitch), width * 4);
+                        for (pixel, gray) in row_src.as_chunks::<4>().0.iter().zip(row_dst) {
+                            *gray = rgb_pixel_to_gray(pixel[2], pixel[1], pixel[0]);
+                        }
+                    }
+                }
+            }
+            self.context.Unmap(&staging, 0);
+        }
+        Ok((self.width, self.height, self.origin_x, self.origin_y))
+    }
+
+    /// Position and size of this monitor on the desktop.
+    #[cfg(feature = "app")]
+    pub(crate) fn bounds(&self) -> (i32, i32, u32, u32) {
+        (self.origin_x, self.origin_y, self.width, self.height)
+    }
+
+    /// Copies the part of the newest frame that overlaps the desktop rectangle
+    /// `(x, y, w, h)` into `out`, a BGRA buffer of exactly that rectangle. Reads only the
+    /// pixels it needs, so small areas are cheap.
+    #[cfg(feature = "app")]
+    pub(crate) fn copy_overlap(
+        &mut self,
+        out: &mut [u8],
+        (x, y, w, h): (i32, i32, u32, u32),
+    ) -> Result<(), CoreError> {
+        let staging = self.refresh()?;
+        let left = x.max(self.origin_x);
+        let top = y.max(self.origin_y);
+        let right = (x + w as i32).min(self.origin_x + self.width as i32);
+        let bottom = (y + h as i32).min(self.origin_y + self.height as i32);
+        if right <= left || bottom <= top {
+            return Ok(());
+        }
+        let bytes = (right - left) as usize * 4;
+        unsafe {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(capture_error)?;
+            for row in top..bottom {
+                // SAFETY: the overlap lies inside both the mapped monitor image and, checked
+                // by the slice index, the output rectangle.
+                let src = std::slice::from_raw_parts(
+                    (mapped.pData as *const u8)
+                        .add((row - self.origin_y) as usize * mapped.RowPitch as usize)
+                        .add((left - self.origin_x) as usize * 4),
+                    bytes,
+                );
+                let at = ((row - y) as usize * w as usize + (left - x) as usize) * 4;
+                out[at..at + bytes].copy_from_slice(src);
+            }
+            self.context.Unmap(&staging, 0);
+        }
+        Ok(())
+    }
+
+    /// Brings the staging texture up to date with the desktop.
+    fn refresh(&mut self) -> Result<ID3D11Texture2D, CoreError> {
         let mut staging = self.ensure_staging_texture()?;
         unsafe {
             // A frame with LastPresentTime == 0 only carries a mouse-pointer update; its
@@ -224,39 +369,8 @@ impl DxgiCapture {
                     return Err(capture_error("DXGI initial frame timeout"));
                 }
             }
-
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context
-                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                .map_err(capture_error)?;
-            let row_pitch = mapped.RowPitch as usize;
-            let width = self.width as usize;
-            let height = self.height as usize;
-            let src_ptr = mapped.pData as *const u8;
-            match format {
-                PixelFormat::Bgra => {
-                    out.resize(width * height * 4, 0);
-                    for (y, row_dst) in out.chunks_exact_mut(width * 4).enumerate() {
-                        row_dst.copy_from_slice(std::slice::from_raw_parts(
-                            src_ptr.add(y * row_pitch),
-                            width * 4,
-                        ));
-                    }
-                }
-                PixelFormat::Gray => {
-                    out.resize(width * height, 0);
-                    for (y, row_dst) in out.chunks_exact_mut(width).enumerate() {
-                        let row_src =
-                            std::slice::from_raw_parts(src_ptr.add(y * row_pitch), width * 4);
-                        for (pixel, gray) in row_src.as_chunks::<4>().0.iter().zip(row_dst) {
-                            *gray = rgb_pixel_to_gray(pixel[2], pixel[1], pixel[0]);
-                        }
-                    }
-                }
-            }
-            self.context.Unmap(&staging, 0);
         }
-        Ok((self.width, self.height, self.origin_x, self.origin_y))
+        Ok(staging)
     }
 }
 
