@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1] - 2026-12-22 (Stable)
+
+### Fixed
+
+- **Window freezing at very short click intervals** (such as 1 ms) while clicking on RustyClicker itself: the flood of clicks kept Windows from ever redrawing the window. It now redraws in between, and the clicker waits for the window when it falls behind, so clicks no longer pile up. Speed in other programs is not limited.
+- **Window hanging while the disk is busy**: settings, flows and the activity log are now written by background threads.
+
 ## [2.0.0] - 2026-12-22 (Stable)
 
 RustyClicker is now an automation app: a new interface and a new engine, written from zero.

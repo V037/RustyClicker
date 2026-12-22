@@ -2218,7 +2218,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty-clicker"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64",
  "eframe",
@@ -2231,11 +2231,12 @@ dependencies = [
  "serde",
  "serde_json",
  "windows",
+ "winit",
 ]
 
 [[package]]
 name = "rusty-clicker-py"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "image",
  "pyo3",

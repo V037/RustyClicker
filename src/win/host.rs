@@ -64,6 +64,7 @@ impl SystemHost {
             }
             self.checked = Some((Instant::now(), id));
         }
+        super::let_window_catch_up(window);
         unsafe { SetLastError(ERROR_SUCCESS) };
         let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
         let code = unsafe { GetLastError() }.0;

@@ -14,6 +14,8 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::{Arc, mpsc},
+    time::Duration,
 };
 
 pub const FLOW_EXTENSION: &str = "rustyflow";
@@ -134,6 +136,7 @@ impl Settings {
     }
 }
 
+#[derive(Clone)]
 pub struct Store {
     pub folder: PathBuf,
 }
@@ -319,6 +322,83 @@ impl Store {
     }
 }
 
+enum Job {
+    Settings(Box<Settings>),
+    Flow(Arc<Flow>),
+    Delete(String),
+    /// Answers once everything before it is done.
+    Flush(mpsc::Sender<()>),
+}
+
+/// Something that could not be saved: which flow (if it was one) and why.
+pub type SaveProblem = (Option<String>, String);
+
+/// Saves on its own thread. A busy disk can take seconds for the smallest file, and the
+/// window must not stand still meanwhile.
+pub struct Saver {
+    jobs: mpsc::Sender<Job>,
+    problems: mpsc::Receiver<SaveProblem>,
+}
+
+impl Saver {
+    /// `wake` is called when there is a problem to show.
+    pub fn new(store: Store, wake: impl Fn() + Send + 'static) -> Self {
+        let (jobs, inbox) = mpsc::channel();
+        let (report, problems) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("saving".to_owned())
+            .spawn(move || {
+                for job in inbox {
+                    let (flow, result) = match job {
+                        Job::Settings(settings) => (None, store.save_settings(&settings)),
+                        Job::Flow(flow) => (Some(flow.id.clone()), store.save_flow(&flow)),
+                        Job::Delete(id) => (None, store.delete_flow(&id)),
+                        Job::Flush(done) => {
+                            let _ = done.send(());
+                            continue;
+                        }
+                    };
+                    if let Err(problem) = result {
+                        let _ = report.send((flow, problem));
+                        wake();
+                    }
+                }
+            })
+            .expect("a thread for saving");
+        Self { jobs, problems }
+    }
+
+    pub fn settings(&self, settings: Settings) {
+        let _ = self.jobs.send(Job::Settings(Box::new(settings)));
+    }
+
+    pub fn flow(&self, flow: Arc<Flow>) {
+        let _ = self.jobs.send(Job::Flow(flow));
+    }
+
+    pub fn delete_flow(&self, id: &str) {
+        let _ = self.jobs.send(Job::Delete(id.to_owned()));
+    }
+
+    pub fn problem(&self) -> Option<SaveProblem> {
+        self.problems.try_recv().ok()
+    }
+
+    /// Waits until everything is on the disk; for the moment before the program ends.
+    pub fn flush(&self) {
+        let (done, wait) = mpsc::channel();
+        if self.jobs.send(Job::Flush(done)).is_ok() {
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+        }
+    }
+}
+
+impl Drop for Saver {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// Where 1.x keeps its settings.
 pub fn v1_settings_path() -> Option<PathBuf> {
     // A folder chosen by hand starts clean.
@@ -337,6 +417,45 @@ pub fn v1_settings_path() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::flow::{Action, TEMPLATES};
+
+    #[test]
+    fn saving_in_the_background_keeps_its_order_and_reports_problems() {
+        let folder = std::env::temp_dir().join(format!("rusty-saver-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let store = Store {
+            folder: folder.clone(),
+        };
+        let flow = |name: &str| {
+            let mut flow = Flow::new(name);
+            flow.id = "abc".to_owned();
+            Arc::new(flow)
+        };
+        let saver = Saver::new(store.clone(), || {});
+        saver.settings(Settings::default());
+        for i in 0..5 {
+            saver.flow(flow(&format!("version {i}")));
+        }
+        saver.flush();
+        let saved = fs::read(store.flow_path("abc")).unwrap();
+        assert_eq!(Flow::from_json(&saved).unwrap().name, "version 4");
+        assert!(store.settings_path().is_file());
+        saver.delete_flow("abc");
+        saver.flush();
+        assert!(!store.flow_path("abc").exists());
+        assert!(saver.problem().is_none());
+
+        // A file where the folder should be: nothing can be saved there.
+        let blocked = Saver::new(
+            Store {
+                folder: store.settings_path(),
+            },
+            || {},
+        );
+        blocked.flow(flow("lost"));
+        blocked.flush();
+        assert_eq!(blocked.problem().unwrap().0.as_deref(), Some("abc"));
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     struct Temp(Store);
     impl Temp {

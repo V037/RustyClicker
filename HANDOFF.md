@@ -7,8 +7,8 @@ before acting: release details and working-tree state can change.
 ## Current project state
 
 - Repository: `V037/RustyClicker`. Main development branch: `rust_impl`.
-- Current release tag: **v2.0.0 (Stable)**, a rewrite of the interface and the engine.
-- GitHub release: <https://github.com/V037/RustyClicker/releases/tag/v2.0.0>
+- Current release tag: **v2.0.1 (Stable)**. 2.0 was a rewrite of the interface and the engine.
+- GitHub release: <https://github.com/V037/RustyClicker/releases/tag/v2.0.1>
 - Binary: native Windows x64 executable, about 8 MB. The owner chose egui and allows 10-20 MB if the features earn it.
 
 ## What the app does
@@ -42,6 +42,9 @@ Things that are easy to get wrong:
 - `attach_input_desktop` must ask for all desktop rights (`0x1FF`). With fewer, `SendInput` fails with error 5 on that thread.
   This was the cause of the click failures reported against 1.x.
 - eframe shows its window after the first frame whatever the options say; `App::start_hidden` handles that.
+- Never touch the disk on the interface thread; use `Saver` (`store.rs`). Small writes can take seconds on a busy disk.
+- Windows sends `WM_PAINT` only when the message queue is empty. `PaintOnTime` (`win/mod.rs`) keeps the window drawing when
+  a clicker floods it, and `let_window_catch_up` keeps those clicks from piling up.
 - Set `RUSTYCLICKER_HOME` to a folder to run without touching the real settings.
 - `RUSTY_SHOTS=1 cargo test --lib app::` writes pictures of the interface to `target/shots`.
 
@@ -105,3 +108,4 @@ The compiled release executable is located at `target\release\RustyClicker.exe`.
 - **v1.5.0 (Stable)**: Completely new interface: sidebar navigation, painted cards with segmented buttons and switches, image thumbnail grid, live statistics tiles, status badge, theme swatches, double-buffered anti-aliased drawing, 720×500 window (640×480 minimum), common-controls v6 manifest.
 - **v1.5.1 (Stable)**: Capture and display Windows `GetLastError()` code on `SendInput` failures (e.g. `error 5: access denied`), inline error explanation banner explaining UIPI, and one-click **Restart as admin** (UAC relaunch) button when not running elevated.
 - **v2.0.0 (Stable)**: New egui interface and engine: flows with variables, triggers, recorder, pickers, tray. Fixed the thread desktop rights that made image clicks fail with `error 5`.
+- **v2.0.1 (Stable)**: Fixed the window freezing at 1 ms click intervals and hanging while the disk is busy.

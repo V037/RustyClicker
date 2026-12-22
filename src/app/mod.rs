@@ -18,7 +18,7 @@ use crate::{
     flow::{self, Action, Flow, Step, VarDecl, known_vars},
     run::Ask,
     runtime::{Request, Runtime},
-    store::{FLOW_EXTENSION, Settings, Store},
+    store::{FLOW_EXTENSION, Saver, Settings, Store},
     win::{self, elevation, recorder, service},
 };
 use catalog::Chooser;
@@ -39,7 +39,8 @@ const SAVE_AFTER: Duration = Duration::from_millis(700);
 
 pub struct App {
     cx: Cx,
-    store: Store,
+    folder: PathBuf,
+    saver: Saver,
     docs: Vec<Doc>,
     page: Page,
     drawer: Drawer,
@@ -77,7 +78,11 @@ impl App {
         };
         Self {
             cx: Cx::new(ctx, runtime, settings.clone()),
-            store,
+            folder: store.folder.clone(),
+            saver: Saver::new(store, {
+                let ctx = ctx.clone();
+                move || ctx.request_repaint()
+            }),
             docs,
             page,
             drawer: Drawer::Closed,
@@ -194,7 +199,7 @@ impl App {
             Page::Clicker => pages::clicker_page(ui, &mut self.cx, &mut self.pad),
             Page::Gallery => pages::gallery_page(ui, &mut self.cx),
             Page::Settings => {
-                pages::settings_page(ui, &mut self.cx, &self.store.folder, &mut self.autostart);
+                pages::settings_page(ui, &mut self.cx, &self.folder, &mut self.autostart);
             }
             Page::Flow(id) => {
                 let recording = self
@@ -292,6 +297,17 @@ impl App {
     // ------------------------------------------------------------ saving
 
     fn save_soon(&mut self) {
+        while let Some((flow, problem)) = self.saver.problem() {
+            // Try again a little later.
+            if let Some(doc) = self
+                .docs
+                .iter_mut()
+                .find(|d| Some(&d.flow.id) == flow.as_ref())
+            {
+                doc.unsaved = Some(Instant::now());
+            }
+            self.cx.toast_bad(problem);
+        }
         let due = |at: &Option<Instant>| at.is_some_and(|at| at.elapsed() >= SAVE_AFTER);
         if due(&self.settings_changed) || self.docs.iter().any(|d| due(&d.unsaved)) {
             self.save_all();
@@ -300,20 +316,13 @@ impl App {
     }
 
     pub fn save_all(&mut self) {
-        let mut problem = None;
         if self.settings_changed.take().is_some() {
-            problem = self.store.save_settings(&self.saved).err();
+            self.saver.settings(self.saved.clone());
         }
         for doc in &mut self.docs {
-            if doc.unsaved.take().is_some()
-                && let Err(e) = self.store.save_flow(&doc.shared)
-            {
-                doc.unsaved = Some(Instant::now());
-                problem = Some(e);
+            if doc.unsaved.take().is_some() {
+                self.saver.flow(doc.shared.clone());
             }
-        }
-        if let Some(problem) = problem {
-            self.cx.toast_bad(problem);
         }
     }
 
@@ -321,6 +330,7 @@ impl App {
     pub fn quit(&mut self) {
         self.cx.runtime.stop_all();
         self.save_all();
+        self.saver.flush();
         service::shut_down();
         // Give runs a moment to release held keys and buttons.
         for _ in 0..40 {
@@ -391,6 +401,7 @@ impl App {
                 }
                 Cmd::RestartAsAdmin => {
                     self.save_all();
+                    self.saver.flush();
                     if elevation::relaunch_as_admin() {
                         self.quit();
                     }
@@ -419,9 +430,7 @@ impl App {
         self.cx
             .runtime
             .set_flows(self.docs.iter().map(|d| d.shared.clone()).collect());
-        if let Err(e) = self.store.delete_flow(id) {
-            self.cx.toast_bad(e);
-        }
+        self.saver.delete_flow(id);
         let text = format!("\"{}\" was deleted", doc.flow.name);
         self.cx.add_toast(text, false, Some(Box::new(doc.flow)));
         if self.page == Page::Flow(id.to_owned()) {

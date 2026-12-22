@@ -411,6 +411,7 @@ fn build_and_run_a_flow_by_hand() {
     // It is saved without asking, and comes back after a restart.
     std::thread::sleep(SAVE_AFTER);
     s.window.step();
+    s.app().saver.flush();
     let loaded = Store {
         folder: s.folder.clone(),
     }

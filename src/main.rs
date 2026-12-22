@@ -44,6 +44,15 @@ fn main() {
             .with_min_inner_size([820.0, 520.0])
             .with_icon(icon),
         centered: true,
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            let mut on_time = win::PaintOnTime::default();
+            builder.with_msg_hook(move |message| {
+                // SAFETY: winit passes the message it is about to handle.
+                on_time.before_message(unsafe { &*message.cast() });
+                false
+            });
+        })),
         ..Default::default()
     };
     let result = eframe::run_native(

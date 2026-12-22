@@ -2,7 +2,7 @@
 
 # RustyClicker  <img alt="GitHub code size in bytes" src="https://img.shields.io/github/languages/code-size/V037/RustyClicker"> ![Lines of Code](./output/badge.svg)
 
-**Version:** v2.0.0 (Stable)
+**Version:** v2.0.1 (Stable)
 
 RustyClicker automates Windows. Put steps in order (click this picture, read that
 number, type this, repeat until gold > 500) and start them with a hotkey, on a

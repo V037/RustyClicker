@@ -11,7 +11,7 @@ use crate::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering, mpsc},
     time::Instant,
 };
 
@@ -47,7 +47,7 @@ struct Inner {
     clicker: Option<Arc<RunState>>,
     log: VecDeque<LogLine>,
     log_count: usize,
-    log_file: Option<std::path::PathBuf>,
+    log_file: Option<mpsc::SyncSender<String>>,
     asks: VecDeque<Ask>,
     requests: Vec<Request>,
     hotkeys: Vec<HotkeyFor>,
@@ -181,29 +181,40 @@ impl Runtime {
 
     /// Also keeps the log in this file, for runs nobody watched.
     pub fn set_log_file(&self, path: std::path::PathBuf) {
-        // One old file is kept, so the log cannot grow forever.
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000) {
-            let _ = std::fs::rename(&path, path.with_extension("old.txt"));
-        }
-        self.lock().log_file = Some(path);
+        // Written by its own thread: a busy disk must not hold up a run or the window.
+        let (send, lines) = mpsc::sync_channel::<String>(10_000);
+        std::thread::Builder::new()
+            .name("log file".to_owned())
+            .spawn(move || {
+                while let Ok(mut text) = lines.recv() {
+                    lines.try_iter().take(5000).for_each(|more| text += &more);
+                    // One old file is kept, so the log cannot grow forever.
+                    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000) {
+                        let _ = std::fs::rename(&path, path.with_extension("old.txt"));
+                    }
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&path)
+                    {
+                        let _ = std::io::Write::write_all(&mut file, text.as_bytes());
+                    }
+                }
+            })
+            .expect("a thread for the log file");
+        self.lock().log_file = Some(send);
     }
 
     fn push_log(&self, line: LogLine) {
         {
             let mut inner = self.lock();
-            if let Some(path) = &inner.log_file
-                && let Ok(mut file) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-            {
-                use std::io::Write;
+            if let Some(file) = &inner.log_file {
                 let day = format_now("yyyy-MM-dd");
-                let _ = writeln!(
-                    file,
-                    "{day} {}  {}: {}",
+                // If the disk is hopelessly behind, the file misses a line.
+                let _ = file.try_send(format!(
+                    "{day} {}  {}: {}\n",
                     line.time, line.flow_name, line.text
-                );
+                ));
             }
             if inner.log.len() >= LOG_LINES {
                 inner.log.pop_front();

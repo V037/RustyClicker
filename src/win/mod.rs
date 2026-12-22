@@ -10,7 +10,7 @@ pub mod picker;
 pub mod recorder;
 pub mod service;
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -50,6 +50,71 @@ pub fn find_main_window() {
         );
     }
     set_main_window(found);
+}
+
+/// How long the last mouse or key event for our window waited in line, in milliseconds.
+static INPUT_LAG: AtomicU32 = AtomicU32::new(0);
+
+/// Automating our own window: gives it time to keep up. Otherwise the clicks pile up, and a
+/// real click on "Stop" would have to wait behind all of them.
+pub fn let_window_catch_up(target: HWND) {
+    if target.is_invalid() || target != main_window().unwrap_or_default() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    while INPUT_LAG.load(Ordering::Relaxed) > 40
+        && started.elapsed() < std::time::Duration::from_millis(60)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// Keeps the window drawing while messages pour in.
+///
+/// Windows hands out `WM_PAINT` only when no other message is waiting. A clicker working on
+/// our own window at 1 ms sends about 2000 a second, so the picture would stand still.
+#[derive(Default)]
+pub struct PaintOnTime {
+    waiting_since: Option<std::time::Instant>,
+}
+
+impl PaintOnTime {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_millis(33);
+
+    /// Call this on the window's thread before each message is handled.
+    pub fn before_message(&mut self, message: &windows::Win32::UI::WindowsAndMessaging::MSG) {
+        use windows::Win32::{
+            Graphics::Gdi::{RDW_INTERNALPAINT, RDW_UPDATENOW, RedrawWindow},
+            System::SystemInformation::GetTickCount,
+            UI::WindowsAndMessaging::{
+                GetQueueStatus, QS_PAINT, WM_KEYFIRST, WM_KEYLAST, WM_MOUSEFIRST, WM_MOUSELAST,
+            },
+        };
+        if (WM_KEYFIRST..=WM_KEYLAST).contains(&message.message)
+            || (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&message.message)
+        {
+            let lag = unsafe { GetTickCount() }.wrapping_sub(message.time);
+            // "In the future" can only be rounding.
+            INPUT_LAG.store(
+                if lag > i32::MAX as u32 { 0 } else { lag },
+                Ordering::Relaxed,
+            );
+        }
+        // The upper half says what is in the queue right now.
+        if unsafe { GetQueueStatus(QS_PAINT) } >> 16 & QS_PAINT.0 == 0 {
+            self.waiting_since = None;
+            return;
+        }
+        let since = *self
+            .waiting_since
+            .get_or_insert_with(std::time::Instant::now);
+        if since.elapsed() >= Self::PATIENCE {
+            self.waiting_since = None;
+            unsafe {
+                let _ = RedrawWindow(main_window(), None, None, RDW_INTERNALPAINT | RDW_UPDATENOW);
+            }
+        }
+    }
 }
 
 /// Real pixels everywhere, also for windows made before the main one.
