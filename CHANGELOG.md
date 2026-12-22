@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.1] - 2026-12-22 (Stable)
+
+### Added
+
+- **Admin Elevation Banner & Relaunch**: When Windows blocks simulated mouse clicks (`SendInput` rejects events), RustyClicker now displays an inline explanation banner explaining why Windows UIPI blocks clicks into elevated windows and offers a one-click **Restart as admin** button (via UAC) when not already running elevated. When already running as Administrator, the banner explains other likely causes (secure desktop / UAC prompt / lock screen / anti-cheat or security software).
+
+### Fixed
+
+- **Windows Error Code on Click Failure**: `SendInput` failures now clear `SetLastError` beforehand and capture `GetLastError()`, showing the specific Windows error code (such as `error 5: access denied`) in the error message instead of only `0 of 2 mouse click events`.
+- **Error Subtitle Highlight**: Header subtitles starting with `Stopped by error:` are now highlighted in the theme's danger color.
+
 ## [1.5.0] - 2026-12-19 (Stable)
 
 ### Changed
